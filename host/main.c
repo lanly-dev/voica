@@ -14,6 +14,9 @@
  * The app must export `run()`. It may import from module "voica":
  *   record(path_ptr, path_len, seconds) -> i32   (0 = success)
  *   log(msg_ptr, msg_len)
+ *
+ * Exit status: 0 when the app ran and its last recording succeeded,
+ * 1 when the app failed or its last recording did not, 2 on usage error.
  */
 
 #include <stdio.h>
@@ -25,15 +28,25 @@
 
 /* ---- native bridge functions (module "voica") ---- */
 
+/* Status of the app's most recent voica.record() call. `voica` is a
+ * recorder: an app that asked for a take and did not get one has not
+ * done its job, so the process must not report success even though
+ * run() returned. */
+static int g_last_record_rc = 0;
+
 static int32_t native_record(wasm_exec_env_t exec_env, const char *path, uint32_t path_len, int32_t seconds) {
     (void)exec_env;
     /* The app's string is not NUL-terminated — copy it out defensively. */
     char *buf = (char *)malloc((size_t)path_len + 1);
-    if (buf == NULL) return 1;
+    if (buf == NULL) {
+        g_last_record_rc = 1;
+        return 1;
+    }
     memcpy(buf, path, path_len);
     buf[path_len] = '\0';
     int rc = voica_bridge_record(buf, (int)seconds);
     free(buf);
+    g_last_record_rc = rc;
     return rc;
 }
 
@@ -140,6 +153,12 @@ int main(int argc, char **argv) {
 
     if (wasm_runtime_call_wasm(exec_env, run_func, 0, NULL)) {
         exit_code = 0;
+        /* The app returned, but a take it asked for failed. The bridge
+         * has already logged why; make it visible to whoever scripted
+         * `voica`, not just in the app's log. */
+        if (g_last_record_rc != 0) {
+            exit_code = 1;
+        }
     } else {
         fprintf(stderr, "voica: app exception: %s\n", wasm_runtime_get_exception(module_inst));
     }

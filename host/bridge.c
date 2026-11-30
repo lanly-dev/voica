@@ -38,7 +38,8 @@ typedef struct {
     /* Written by the capture callback, read by the record loop: the loop
      * stops on this count, not on wall-clock time (see below). */
     volatile ma_uint64 framesWritten;
-    /* Exact frame budget for this take (seconds * SAMPLE_RATE). */
+    /* Exact frame budget for this take: seconds * the client rate the
+     * frames are delivered at (see voica_bridge_record). */
     ma_uint64 targetFrames;
 } wav_writer;
 
@@ -65,7 +66,10 @@ static void write_u16le(FILE *pFile, ma_uint16 value) {
     fwrite(bytes, 1, 2, pFile);
 }
 
-static void wav_write_header(FILE *pFile) {
+/* The header is written once the device is up, because `sampleRate` is
+ * the client rate miniaudio delivers frames at — the rate the PCM in
+ * this file really is. */
+static void wav_write_header(FILE *pFile, ma_uint32 sampleRate) {
     fwrite("RIFF", 1, 4, pFile);
     write_u32le(pFile, 0); /* RIFF chunk size, patched at close */
     fwrite("WAVE", 1, 4, pFile);
@@ -73,8 +77,8 @@ static void wav_write_header(FILE *pFile) {
     write_u32le(pFile, 16);
     write_u16le(pFile, 1); /* PCM */
     write_u16le(pFile, CHANNELS);
-    write_u32le(pFile, SAMPLE_RATE);
-    write_u32le(pFile, SAMPLE_RATE * BLOCK_ALIGN);
+    write_u32le(pFile, sampleRate);
+    write_u32le(pFile, sampleRate * BLOCK_ALIGN);
     write_u16le(pFile, BLOCK_ALIGN);
     write_u16le(pFile, BITS_PER_SAMPLE);
     fwrite("data", 1, 4, pFile);
@@ -126,14 +130,7 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     if (seconds > 3600) seconds = 3600;
 
     wav_writer writer;
-    writer.framesWritten = 0;
-    writer.targetFrames = (ma_uint64)seconds * SAMPLE_RATE;
-    writer.pFile = fopen(outputPath, "wb");
-    if (writer.pFile == NULL) {
-        fprintf(stderr, "voica: cannot open output file: %s\n", outputPath);
-        return 1;
-    }
-    wav_write_header(writer.pFile);
+    memset(&writer, 0, sizeof(writer));
 
     ma_device device;
     ma_device_config deviceConfig = ma_device_config_init(ma_device_type_capture);
@@ -145,10 +142,41 @@ int voica_bridge_record(const char *outputPath, int seconds) {
 
     if (ma_device_init(NULL, &deviceConfig, &device) != MA_SUCCESS) {
         fprintf(stderr, "voica: no capture device available\n");
-        fclose(writer.pFile);
-        remove(outputPath);
         return 1;
     }
+
+    /* The header must state what the frames in this file really are.
+     * miniaudio converts the device's internal rate into the client rate
+     * (device.sampleRate) before the callback sees a frame, so this is
+     * the rate of the data we write — and it is what the file is
+     * labelled with. bridge.c asks for SAMPLE_RATE (16 kHz), so miniaudio
+     * resamples whatever the hardware runs at into 16 kHz and the header
+     * is 16 kHz on every device that initializes; reading the field back
+     * rather than hard-coding it means a future change to the request
+     * can never leave the header lying about the data. Budget the take in
+     * the same rate so `seconds` still means seconds. */
+    ma_uint32 sampleRate = device.sampleRate;
+    if (sampleRate == 0) {
+        /* Never guess a rate: a header with an invented rate is exactly
+         * the silent wrong-tempo file this function must not produce. */
+        fprintf(stderr, "voica: capture device reported no sample rate\n");
+        ma_device_uninit(&device);
+        return 1;
+    }
+    if (sampleRate != SAMPLE_RATE) {
+        fprintf(stderr, "voica: capturing at %u Hz; writing a %u Hz WAV\n",
+                (unsigned)sampleRate, (unsigned)sampleRate);
+    }
+    writer.targetFrames = (ma_uint64)seconds * sampleRate;
+
+    writer.pFile = fopen(outputPath, "wb");
+    if (writer.pFile == NULL) {
+        fprintf(stderr, "voica: cannot open output file: %s\n", outputPath);
+        ma_device_uninit(&device);
+        return 1;
+    }
+    wav_write_header(writer.pFile, sampleRate);
+
     if (ma_device_start(&device) != MA_SUCCESS) {
         fprintf(stderr, "voica: failed to start capture device\n");
         ma_device_uninit(&device);
@@ -159,13 +187,13 @@ int voica_bridge_record(const char *outputPath, int seconds) {
 
     /* Stop on FRAMES, not on wall-clock time. A capture device is free
      * to deliver frames faster or slower than real time — the mic-less
-     * macOS runners deliver at ~24 kHz while the header promises 16 kHz,
-     * so the old sleep-for-N-seconds loop wrote 4.74 s / 4.50 s files for
-     * a 3 s take. Waiting for exactly seconds * 16000 frames makes the
-     * file exactly `seconds` long whatever rate the device runs at.
+     * macOS runners free-ran, turning a 3 s wait into 4.74 s / 4.50 s of
+     * frames, so the old sleep-for-N-seconds loop wrote files longer than
+     * the take. Waiting for exactly seconds * sampleRate frames makes the
+     * file exactly `seconds` long whatever speed the device delivers at.
      * The wall-clock cap (3x the take, plus a 2 s grace) is only a safety
      * net so a stalled device can never hang the host forever; if it
-     * trips, the file is short but valid. */
+     * trips, the file is short and the call reports failure (see below). */
     int waitedMs = 0;
     int timeoutMs = seconds * 3000 + 2000;
     while (writer.framesWritten < writer.targetFrames && waitedMs < timeoutMs) {
@@ -177,5 +205,18 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     ma_device_uninit(&device);
     wav_patch_sizes(&writer);
     fclose(writer.pFile);
+
+    /* A take that ends before its budget is a failed take, not a short
+     * success: the WAV is valid but shorter than the app (or the person
+     * running the host) asked for, and the app must not report it as
+     * done. This also catches a disk that accepted fewer frames than the
+     * callback counted. */
+    if (writer.framesWritten < writer.targetFrames) {
+        fprintf(stderr, "voica: capture stopped short: %llu of %llu frames (%.2f s of %d s)\n",
+                (unsigned long long)writer.framesWritten,
+                (unsigned long long)writer.targetFrames,
+                (double)writer.framesWritten / (double)sampleRate, seconds);
+        return 2;
+    }
     return 0;
 }

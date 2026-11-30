@@ -26,7 +26,7 @@ Apps export `run()`. They may import from module `"voica"`:
 
 | Import | Signature | Meaning |
 | --- | --- | --- |
-| `record` | `(path_ptr, path_len, seconds) -> i32` | Record to a 16 kHz mono 16-bit WAV at `path`; 0 = success |
+| `record` | `(path_ptr, path_len, seconds) -> i32` | Record to a 16 kHz mono 16-bit WAV at `path` (miniaudio converts the hardware's rate); 0 = success, non-zero = no usable take (2 = stopped short) |
 | `log` | `(msg_ptr, msg_len)` | Print a message through the host |
 
 Apps are freestanding: no libc, no WASI. Everything an app can do, it
@@ -58,6 +58,12 @@ the overrides win over the app's request:
 The same options work on the one-file APE build (`voica-all.com`,
 see the APE test workflow), which passes its arguments through to
 the host it extracts.
+
+A take that ends before its frame budget is a failure, not a short
+success: the WAV stays valid (just shorter), the bridge logs the
+shortfall, the app logs `record failed`, and `voica` exits non-zero.
+The WAV header is written from the rate the frames are actually
+delivered at, so a file never claims a tempo its samples do not have.
 
 Releases are built by the **Release** workflow (`.github/workflows/`):
 push a `v*` tag or run it from the Actions tab, and it publishes a
