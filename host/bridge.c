@@ -127,7 +127,7 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     if (g_output_override != NULL) outputPath = g_output_override;
     if (g_seconds_override > 0) seconds = g_seconds_override;
     if (seconds < 1) seconds = 1;
-    if (seconds > 3600) seconds = 3600;
+    if (seconds > VOICA_MAX_SECONDS) seconds = VOICA_MAX_SECONDS;
 
     wav_writer writer;
     memset(&writer, 0, sizeof(writer));

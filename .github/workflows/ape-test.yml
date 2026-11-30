@@ -212,6 +212,19 @@ jobs:
           ./voica-all.com --bogus 2>/dev/null || rc=$?
           echo "voica-all --bogus exited $rc"
           test "$rc" -eq 2
+          # Malformed take lengths are usage errors too, never silently
+          # reinterpreted (0 once meant "keep the app's request", 10x
+          # recorded 10 s).
+          for bad in 0 -5 10x; do
+            rc=0
+            ./voica-all.com "$bad" 2>/dev/null || rc=$?
+            echo "voica-all $bad exited $rc"
+            test "$rc" -eq 2
+          done
+          rc=0
+          ./voica-all.com --seconds 2>/dev/null || rc=$?
+          echo "voica-all --seconds exited $rc"
+          test "$rc" -eq 2
 
       - name: Test exit-code propagation (Windows — encoded by the APE platform layer)
         if: runner.os == 'Windows'

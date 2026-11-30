@@ -8,9 +8,11 @@
  *
  * Usage: voica <app.wasm> [options]
  * Options (host-side overrides — they win over the app's request):
- *   <seconds>        bare number: record this many seconds
+ *   <seconds>        bare number: record this many seconds (1..VOICA_MAX_SECONDS)
  *   --seconds <n>    same, spelled out
  *   --out <path>     write the WAV here instead of the app's path
+ * Malformed options — zero, negative, non-numeric, out of range, or a
+ * flag with no value — are rejected with a message and exit status 2.
  * The app must export `run()`. It may import from module "voica":
  *   record(path_ptr, path_len, seconds) -> i32   (0 = success)
  *   log(msg_ptr, msg_len)
@@ -84,20 +86,74 @@ static unsigned char *read_file(const char *path, long *out_size) {
     return buf;
 }
 
+/* ---- host command line ---- */
+
+/* A take length the host accepts: a plain decimal number of seconds from
+ * 1 to VOICA_MAX_SECONDS (the bridge's cap). Signs, spaces, trailing
+ * junk and values past the cap are rejected here rather than left to
+ * atoi(), which turns "10x" into 10 and "0" into something the `> 0`
+ * override gate drops. */
+static int parse_seconds(const char *text, int *outSeconds) {
+    if (text == NULL || *text == '\0') return 0;
+    int value = 0;
+    for (const char *p = text; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        value = value * 10 + (*p - '0');
+        if (value > VOICA_MAX_SECONDS) return 0;
+    }
+    if (value < 1) return 0;
+    *outSeconds = value;
+    return 1;
+}
+
+static int reject_seconds(const char *text) {
+    fprintf(stderr, "voica: invalid seconds: '%s' (expected 1-%d)\n", text, VOICA_MAX_SECONDS);
+    return 2;
+}
+
+/* Does the flag at argv[i] have no value after it? A missing token, an
+ * empty string, or another long flag all mean the value was left out; a
+ * single-dash name (-take.wav) is a legitimate path. */
+static int missing_value(int argc, char **argv, int i) {
+    if (i + 1 >= argc) return 1;
+    const char *value = argv[i + 1];
+    return value[0] == '\0' || (value[0] == '-' && value[1] == '-');
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: voica <app.wasm> [seconds | --seconds <n>] [--out <path>]\n");
+        fprintf(stderr, "       seconds: a whole number of seconds, 1-%d\n", VOICA_MAX_SECONDS);
         return 2;
     }
 
-    /* Host-side recording options, applied through the bridge. */
+    /* Host-side recording options, applied through the bridge. Everything
+     * here is validated: a bad value is a usage error, never something to
+     * reinterpret or drop. */
     for (int i = 2; i < argc; i++) {
-        if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
-            voica_bridge_set_seconds_override(atoi(argv[++i]));
-        } else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
+        int seconds = 0;
+
+        if (strcmp(argv[i], "--seconds") == 0) {
+            if (missing_value(argc, argv, i)) {
+                fprintf(stderr, "voica: --seconds needs a value (expected 1-%d)\n", VOICA_MAX_SECONDS);
+                return 2;
+            }
+            if (!parse_seconds(argv[++i], &seconds)) return reject_seconds(argv[i]);
+            voica_bridge_set_seconds_override(seconds);
+        } else if (strcmp(argv[i], "--out") == 0) {
+            if (missing_value(argc, argv, i)) {
+                fprintf(stderr, "voica: --out needs a path\n");
+                return 2;
+            }
             voica_bridge_set_output_override(argv[++i]);
-        } else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
-            voica_bridge_set_seconds_override(atoi(argv[i]));
+        } else if (parse_seconds(argv[i], &seconds)) {
+            voica_bridge_set_seconds_override(seconds);
+        } else if (argv[i][0] != '-' || argv[i][1] == '\0') {
+            /* A bare token is a take length, and it is malformed. */
+            return reject_seconds(argv[i]);
+        } else if (argv[i][1] >= '0' && argv[i][1] <= '9') {
+            /* -5: a negative take length, not an unknown flag. */
+            return reject_seconds(argv[i]);
         } else {
             fprintf(stderr, "voica: unknown option: %s\n", argv[i]);
             return 2;

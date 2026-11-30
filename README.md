@@ -55,6 +55,11 @@ the overrides win over the app's request:
 ./voica recorder.wasm --seconds 5 --out take5.wav
 ```
 
+A take length must be a whole number of seconds from 1 to 3600.
+Anything else — `0`, `-5`, `10x`, a flag with no value, or `--out`
+with no path — is rejected with a message and exit status 2 rather
+than reinterpreted.
+
 The same options work on the one-file APE build (`voica-all.com`,
 see the APE test workflow), which passes its arguments through to
 the host it extracts.
