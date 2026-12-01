@@ -39,6 +39,9 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
   `build.sh`, `build.bat`, `.github/workflows/build.yml`, and `README.md`
   — bump them all together.
 - No absolute local paths in anything committed — repo-relative only.
+- Commit messages carry no AI attribution: no `Generated with` line, no
+  `Co-Authored-By` trailer. Pushed history is permanent, and stripping a
+  footer later means rewriting every commit that carries it.
 - The host and app builds live only in `.github/workflows/build.yml`; the
   release and the APE test consume its artifacts, so the binary users
   download is the one CI tested. Don't copy build steps into a caller. The
