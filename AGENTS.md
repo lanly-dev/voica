@@ -19,14 +19,15 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
   build host + app into `dist/`.
 - `.github/workflows/build.yml` — the one build definition, callable only
   (`workflow_call`): the three hosts (macOS as one lipo'd universal
-  binary) and `recorder.wasm`, uploaded as artifacts. The Linux host is
-  built on 22.04 so the binary's glibc floor stays old.
-- `.github/workflows/release.yml` — calls `build.yml`, packs the same
-  artifacts into `voica-all.com`, and publishes them (plus the APE) as a
-  GitHub Release from a `v*` tag or a manual run.
-- `.github/workflows/ape-test.yml` — calls `build.yml`, packs the same
-  artifacts into `voica-all.com`, and runs it on Linux, Windows and macOS
-  runners, checking the WAV and the CLI's exit codes.
+  binary), `recorder.wasm`, and `voica-all.com` packed from those same
+  binaries, uploaded as artifacts. The Linux host is built on 22.04 so the
+  binary's glibc floor stays old.
+- `.github/workflows/release.yml` — calls `build.yml` and publishes its
+  artifacts (including the APE) as a GitHub Release from a `v*` tag or a
+  manual run.
+- `.github/workflows/ape-test.yml` — calls `build.yml` and runs the
+  `voica-all.com` it packed on Linux, Windows and macOS runners, checking
+  the WAV and the CLI's exit codes.
 
 ## Rules
 
@@ -42,10 +43,10 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
 - Commit messages carry no AI attribution: no `Generated with` line, no
   `Co-Authored-By` trailer. Pushed history is permanent, and stripping a
   footer later means rewriting every commit that carries it.
-- The host and app builds live only in `.github/workflows/build.yml`; the
-  release and the APE test consume its artifacts, so the binary users
-  download is the one CI tested. Don't copy build steps into a caller. The
-  APE packer is the one duplicate: both workflows pack `voica-all.com`
-  from those same artifacts.
+- The host, app, and APE builds live only in
+  `.github/workflows/build.yml`; the release and the APE test consume its
+  artifacts, so there is one packer. Each host is started before upload;
+  the APE test runs the `voica-all.com` that packer builds, while a Release
+  run packs its own. Don't copy build or packing steps into a caller.
 - Verify by running the loop: build, `cd dist`, run `./voica recorder.wasm`,
   and check the WAV's format and duration.

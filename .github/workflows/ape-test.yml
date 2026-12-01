@@ -3,8 +3,8 @@ name: APE test
 # Build voica-all.com — the single Actually Portable Executable that
 # carries all three hosts + recorder.wasm inside it — then RUN that one
 # file on Linux, Windows, and macOS runners and check the WAV it makes.
-# The hosts and the app come from build.yml, the same build the Release
-# publishes from: this APE is packed from exactly those binaries.
+# The APE comes from build.yml, the same build definition the Release
+# publishes from, so both routes exercise one packer.
 # Trigger: manual dispatch, or a push to main touching the APE files
 # (the API token used day-to-day cannot dispatch workflows, but a push
 # fires it fine). This is the calibration for the one-binary route.
@@ -28,54 +28,14 @@ permissions:
 
 jobs:
   build:
-    name: build (hosts + app)
+    name: build (hosts + app + APE)
     # The one build definition, so the APE is packed from exactly the
     # binaries the Release publishes.
     uses: ./.github/workflows/build.yml
 
-  build-ape:
-    name: build voica-all.com (APE)
-    needs: [build]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Collect payloads (3 hosts + the wasm)
-        uses: actions/download-artifact@v4
-        with:
-          path: ape/payloads
-          merge-multiple: true
-
-      - name: Cache Cosmopolitan toolchain
-        uses: actions/cache@v4
-        with:
-          path: ape/cosmocc.zip
-          key: cosmocc-4.0.2
-
-      - name: Fetch Cosmopolitan toolchain
-        run: |
-          if [ ! -f ape/cosmocc.zip ]; then
-            curl -sL -o ape/cosmocc.zip "https://github.com/jart/cosmopolitan/releases/download/4.0.2/cosmocc-4.0.2.zip"
-          fi
-          unzip -q -o ape/cosmocc.zip -d ape/cosmocc
-
-      - name: Build the one binary
-        working-directory: ape
-        run: |
-          ls -lh payloads
-          python3 gen_payloads.py
-          ./cosmocc/bin/cosmocc -O2 -o voica-all.com launcher.c
-          ls -lh voica-all.com
-          head -c 8 voica-all.com | od -c | head -1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: voica-all.com
-          path: ape/voica-all.com
-
   test:
     name: run voica-all.com (${{ matrix.name }})
-    needs: [build-ape]
+    needs: [build]
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental || false }}
     strategy:

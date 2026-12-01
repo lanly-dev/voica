@@ -1,12 +1,11 @@
 name: Release
 
-# Build every host + the demo app and publish them as one GitHub Release,
-# including voica-all.com — the one APE binary with all hosts inside it.
-# The hosts and the app come from build.yml: one build definition, which
-# starts each host before uploading it, so every host asset here is a file
-# this run built and ran. The APE is packed from those same artifacts.
-# Fire it by pushing a tag (v*) or from the Actions tab (workflow_dispatch,
-# which asks for the tag to create).
+# Build every host, the demo app, and voica-all.com (the one APE binary with
+# all hosts inside it), then publish all five as one GitHub Release. build.yml
+# starts each host before uploading it and packs the APE from those same
+# files, so every asset here comes from one build and one packer. The release
+# job only downloads and publishes. Fire it by pushing a tag (v*) or from the
+# Actions tab (workflow_dispatch, which asks for the tag to create).
 on:
   push:
     tags: ["v*"]
@@ -21,54 +20,12 @@ permissions:
 
 jobs:
   build:
-    name: build (hosts + app)
+    name: build (hosts + app + APE)
     uses: ./.github/workflows/build.yml
-
-  build-ape:
-    name: build voica-all.com (APE)
-    # Packed from the same artifacts this release publishes, so the one
-    # binary in the release carries the hosts and wasm this run built.
-    needs: [build]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Collect payloads (3 hosts + the wasm)
-        uses: actions/download-artifact@v4
-        with:
-          path: ape/payloads
-          merge-multiple: true
-
-      - name: Cache Cosmopolitan toolchain
-        uses: actions/cache@v4
-        with:
-          path: ape/cosmocc.zip
-          key: cosmocc-4.0.2
-
-      - name: Fetch Cosmopolitan toolchain
-        run: |
-          if [ ! -f ape/cosmocc.zip ]; then
-            curl -sL -o ape/cosmocc.zip "https://github.com/jart/cosmopolitan/releases/download/4.0.2/cosmocc-4.0.2.zip"
-          fi
-          unzip -q -o ape/cosmocc.zip -d ape/cosmocc
-
-      - name: Build the one binary
-        working-directory: ape
-        run: |
-          ls -lh payloads
-          python3 gen_payloads.py
-          ./cosmocc/bin/cosmocc -O2 -o voica-all.com launcher.c
-          ls -lh voica-all.com
-          head -c 8 voica-all.com | od -c | head -1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: voica-all.com
-          path: ape/voica-all.com
 
   release:
     name: release
-    needs: [build, build-ape]
+    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

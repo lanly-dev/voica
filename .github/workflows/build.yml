@@ -1,10 +1,11 @@
 name: Build
 
 # The one build definition: the three hosts (macOS as one lipo'd universal
-# binary) and recorder.wasm. release.yml publishes these artifacts and
-# ape-test.yml packs and runs them. Each host is started here before upload —
-# the shipped file, not the build tree copy — so the binary users download is
-# built and run by one set of steps. Callable only (workflow_call).
+# binary), recorder.wasm, and voica-all.com — the APE packed from those same
+# files. release.yml publishes the artifacts; ape-test.yml runs the APE.
+# Each host is started here before upload — the shipped file, not the build
+# tree copy — so the binary users download is built and run by one set of
+# steps. Callable only (workflow_call).
 
 on:
   workflow_call:
@@ -117,5 +118,52 @@ jobs:
         with:
           name: recorder.wasm
           path: recorder.wasm
+          if-no-files-found: error
+          overwrite: true
+
+  # Packed here from the artifacts above, so the release and the APE test
+  # share one packer instead of each carrying its own copy of it.
+  ape:
+    name: ape (voica-all.com)
+    needs: [host, app]
+    runs-on: ubuntu-latest
+    env:
+      # One pin for the cache key and the download URL.
+      COSMOCC_VERSION: "4.0.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Collect payloads (3 hosts + the wasm)
+        uses: actions/download-artifact@v4
+        with:
+          path: ape/payloads
+          merge-multiple: true
+
+      - name: Cache Cosmopolitan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ape/cosmocc.zip
+          key: cosmocc-${{ env.COSMOCC_VERSION }}
+
+      - name: Fetch Cosmopolitan toolchain
+        run: |
+          if [ ! -f ape/cosmocc.zip ]; then
+            curl -sL -o ape/cosmocc.zip "https://github.com/jart/cosmopolitan/releases/download/$COSMOCC_VERSION/cosmocc-$COSMOCC_VERSION.zip"
+          fi
+          unzip -q -o ape/cosmocc.zip -d ape/cosmocc
+
+      - name: Build the one binary
+        working-directory: ape
+        run: |
+          ls -lh payloads
+          python3 gen_payloads.py
+          ./cosmocc/bin/cosmocc -O2 -o voica-all.com launcher.c
+          ls -lh voica-all.com
+          head -c 8 voica-all.com | od -c | head -1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voica-all.com
+          path: ape/voica-all.com
           if-no-files-found: error
           overwrite: true
