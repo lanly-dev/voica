@@ -17,6 +17,11 @@ standardized — which is why this runtime exists.
   is vendored (0.11.22, public domain / MIT-0).
 - `app/` — demo apps. `recorder.c` is freestanding C compiled to
   WebAssembly: it logs, records 3 seconds to `voica-out.wav`, logs done.
+- `ape/` — the one-file route (Actually Portable Executable):
+  `launcher.c` embeds the three hosts and `recorder.wasm`, then extracts
+  and runs the matching host; `gen_payloads.py` turns the binaries in
+  `ape/payloads/` into `payloads.h`, and `verify_wav.py` checks a
+  recording's format and duration.
 - `third_party/` — WAMR source, fetched by the build at a pinned tag
   (WAMR-2.4.6), not vendored.
 
