@@ -103,10 +103,15 @@ glibc older than the newest runners ship.
 - The per-OS part did not disappear; it moved into the host, where it
   is paid once per platform instead of once per app. One portable app,
   three small hosts.
-- The sandbox this was first built in has no microphone: its Linux
-  audio stack falls back to miniaudio's null device, so the first
-  end-to-end proof recorded 3.00 s of valid silence (16 kHz mono s16,
-  exactly on duration). First run on a real machine is the real-mic
-  calibration.
+- The sandbox this was first built in has no microphone. Its first
+  end-to-end proof recorded 3.00 s of valid silence because miniaudio
+  fell back to its null device; that fallback is now compiled out, so a
+  machine with no capture device fails loudly and writes no WAV. The APE
+  test exercises the positive path on Linux with a PulseAudio null sink
+  and a 440 Hz tone, and checks the WAV is non-silent at that frequency.
+  Hosted Windows and macOS runners are expected to have no capture
+  device, so their legs expect that failure; a real device takes the
+  success path, and a short take may still leave a shorter WAV. First run
+  on a real microphone is still the real-mic calibration.
 - WAMR is configured interpreter-only (no AOT/JIT, no libc/WASI) — the
   smallest honest configuration for this job.

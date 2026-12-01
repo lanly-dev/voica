@@ -23,6 +23,11 @@
 #define MA_NO_NODE_GRAPH
 #define MA_NO_RESOURCE_MANAGER
 #define MA_NO_GENERATION
+/* A recorder must not fall back to the null backend: it hands back silent
+ * frames, which would turn "no microphone" into a successful-looking
+ * WAV. Without it, ma_device_init() fails and the bridge reports the
+ * missing device instead of writing a silent take. */
+#define MA_NO_NULL
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 

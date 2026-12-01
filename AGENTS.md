@@ -26,8 +26,13 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
   artifacts (including the APE) as a GitHub Release from a `v*` tag or a
   manual run.
 - `.github/workflows/ape-test.yml` — calls `build.yml` and runs the
-  `voica-all.com` it packed on Linux, Windows and macOS runners, checking
-  the WAV and the CLI's exit codes.
+  `voica-all.com` it packed on Linux, Windows and macOS runners. Linux
+  proves the positive path with a PulseAudio null sink and a 440 Hz tone,
+  requiring a non-silent WAV at that frequency; before Pulse starts, and
+  on the no-device Windows/macOS runners, a machine without a capture
+  device must fail loudly (no WAV) instead of writing a silent take. It
+  also checks the CLI's exit codes; a short take may still leave a
+  shorter WAV.
 
 ## Rules
 

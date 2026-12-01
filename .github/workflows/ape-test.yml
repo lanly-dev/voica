@@ -3,6 +3,14 @@ name: APE test
 # Build voica-all.com — the single Actually Portable Executable that
 # carries all three hosts + recorder.wasm inside it — then RUN that one
 # file on Linux, Windows, and macOS runners and check the WAV it makes.
+# The Linux runner gets a PulseAudio null sink and a 440 Hz tone, so its
+# check proves real samples reached the file, not just a valid header.
+# Before Pulse starts, the same leg runs the APE with no capture device and
+# requires a loud failure, proving the null backend is gone.
+# The hosted Windows and macOS runners are expected to have no capture
+# device: with the bridge's null backend disabled, those legs require a
+# loud failure rather than a silent WAV (a real device takes the success
+# path; a no-device failure leaves no file).
 # The APE comes from build.yml, the same build definition the Release
 # publishes from, so both routes exercise one packer.
 # Trigger: manual dispatch, or a push to main touching the APE files
@@ -65,40 +73,112 @@ jobs:
         with:
           name: voica-all.com
 
-      - name: Run it (Linux / macOS)
-        if: runner.os != 'Windows'
+      # Before Pulse exists, the shipped APE must take the no-device
+      # path: nonzero exit, no WAV, and a clear message. This proves
+      # the null backend is really gone on Linux too.
+      - name: Reject the null backend (Linux)
+        if: runner.os == 'Linux'
         run: |
           chmod +x voica-all.com
-          ./voica-all.com
-          ls -lh voica-out.wav
+          rm -f voica-out.wav
+          rc=0
+          # Point Pulse at a dead socket too, so a pre-existing server
+          # cannot make this check pass for the wrong reason.
+          PULSE_SERVER=unix:/nonexistent ./voica-all.com 2>ape-stderr.txt || rc=$?
+          cat ape-stderr.txt
+          test "$rc" -ne 0
+          test ! -f voica-out.wav
+          grep -q "no capture device" ape-stderr.txt
 
-      - name: Run it (Windows)
+      # A userspace capture device: the null sink's monitor source is a
+      # normal PulseAudio source, and miniaudio tries Pulse before ALSA.
+      # Nothing here needs audio hardware.
+      - name: Set up a virtual microphone (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pulseaudio pulseaudio-utils
+          # Headless runners may not set XDG_RUNTIME_DIR; give Pulse
+          # a private one and pass it to the later steps.
+          export XDG_RUNTIME_DIR="$HOME/.voica-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          # pactl below proves a server is reachable; don't fail just
+          # because one was already running.
+          pulseaudio --start --exit-idle-time=-1 || true
+          pactl load-module module-null-sink sink_name=voica sink_properties=device.description=voica
+          pactl set-default-source voica.monitor
+          pactl info | grep -q "Default Source: voica.monitor"
+
+      - name: Generate a 440 Hz tone (Linux)
+        if: runner.os == 'Linux'
+        run: ${{ matrix.python }} ape/make_tone.py tone.wav 30
+
+      - name: Record from the virtual microphone (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x voica-all.com
+          paplay --device=voica tone.wav >/dev/null 2>&1 &
+          tone_pid=$!
+          trap 'kill "$tone_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          ./voica-all.com
+          ${{ matrix.python }} ape/verify_wav.py voica-out.wav
+          ${{ matrix.python }} ape/verify_tone.py voica-out.wav 440
+          ./voica-all.com 1 --out take1.wav
+          ${{ matrix.python }} ape/verify_wav.py take1.wav 0.9 1.1
+          ${{ matrix.python }} ape/verify_tone.py take1.wav 440
+          ./voica-all.com --seconds 5 --out take5.wav
+          ${{ matrix.python }} ape/verify_wav.py take5.wav 4.9 5.1
+          ${{ matrix.python }} ape/verify_tone.py take5.wav 440
+
+      # Hosted Windows/macOS runners have no microphone. The contract is:
+      # either a capture device exists and produces a valid WAV, or the
+      # failure is loud (a no-device failure leaves no file; a short take
+      # may leave a valid shorter WAV). A silent success would mean the
+      # null backend crept back in.
+      - name: Run without a capture device (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x voica-all.com
+          rm -f voica-out.wav
+          rc=0
+          ./voica-all.com 2>ape-stderr.txt || rc=$?
+          cat ape-stderr.txt
+          if [ "$rc" -eq 0 ]; then
+            ${{ matrix.python }} ape/verify_wav.py voica-out.wav
+          else
+            grep -Eq "no capture device|capture stopped short" ape-stderr.txt
+            # No device must leave no WAV; a short take may leave a short one.
+            if grep -q "no capture device" ape-stderr.txt; then
+              test ! -f voica-out.wav
+            fi
+          fi
+
+      - name: Run without a capture device (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Copy-Item voica-all.com voica-all.exe
-          .\voica-all.exe
-          Get-Item voica-out.wav
-
-      - name: Verify the WAV (1ch, 16 kHz, 16-bit, ~3 s)
-        run: ${{ matrix.python }} ape/verify_wav.py voica-out.wav
-
-      - name: Test specifying seconds (Unix)
-        if: runner.os != 'Windows'
-        run: |
-          ./voica-all.com 1 --out take1.wav
-          ${{ matrix.python }} ape/verify_wav.py take1.wav 0.9 1.1
-          ./voica-all.com --seconds 5 --out take5.wav
-          ${{ matrix.python }} ape/verify_wav.py take5.wav 4.9 5.1
-
-      - name: Test specifying seconds (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          .\voica-all.exe 1 --out take1.wav
-          ${{ matrix.python }} ape/verify_wav.py take1.wav 0.9 1.1
-          .\voica-all.exe --seconds 5 --out take5.wav
-          ${{ matrix.python }} ape/verify_wav.py take5.wav 4.9 5.1
+          Remove-Item voica-out.wav -ErrorAction SilentlyContinue
+          $out = & .\voica-all.exe 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Host
+          if ($code -eq 0) {
+            ${{ matrix.python }} ape/verify_wav.py voica-out.wav
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            $text = $out -join "`n"
+            if ($text -notmatch "no capture device|capture stopped short") {
+              Write-Error "unexpected audio failure"
+              exit 1
+            }
+            if (($text -match "no capture device") -and (Test-Path voica-out.wav)) {
+              Write-Error "wrote a WAV without a capture device"
+              exit 1
+            }
+          }
 
       - name: Test exit-code propagation (Unix — host exit 2 must come back as 2, not 1 or 256)
         if: runner.os != 'Windows'
