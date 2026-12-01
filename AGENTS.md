@@ -1,34 +1,40 @@
 # AGENTS.md — Voica
 
 Tiny WebAssembly runtime with a microphone: portable `.wasm` apps,
-per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
+per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
 
 ## Layout
 
 - `host/main.c` — WAMR embedding, native registration (module `"voica"`).
 - `host/bridge.c` / `bridge.h` — the only native surface: capture to WAV
-  via miniaudio. `host/miniaudio.h` is vendored 0.11.22.
+  and stream PCM chunks via miniaudio. `host/miniaudio.h` is vendored
+  0.11.22.
 - `app/recorder.c` — freestanding demo app (no libc, no WASI).
+- `app/streamer.c` — freestanding streaming demo: pulls PCM chunks with
+  `record_read`, reports each chunk's level and rough pitch, then cancels
+  a second take mid-stream.
 - `ape/` — the one-file route (Actually Portable Executable):
   `launcher.c` embeds the three hosts + `recorder.wasm`, then extracts and
   runs the matching host; `gen_payloads.py` turns the binaries in
-  `ape/payloads/` into `payloads.h`, and `verify_wav.py` checks a
-  recording's format/duration. Generated payloads, `cosmocc`, and
-  `voica-all.com` are gitignored.
+  `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
+  format/duration, `verify_stream.py` a streaming run's chunk log.
+  Generated payloads, `cosmocc`, and `voica-all.com` are gitignored.
 - `build.sh` / `build.bat` — fetch the pinned WAMR into `third_party/`,
-  build host + app into `dist/`.
+  build host + the demo apps into `dist/`.
 - `.github/workflows/build.yml` — the one build definition, callable only
   (`workflow_call`): the three hosts (macOS as one lipo'd universal
-  binary), `recorder.wasm`, and `voica-all.com` packed from those same
-  binaries, uploaded as artifacts. The Linux host is built on 22.04 so the
-  binary's glibc floor stays old.
+  binary), `recorder.wasm`, `streamer.wasm`, and `voica-all.com` packed
+  from those same binaries, uploaded as artifacts. The Linux host is built
+  on 22.04 so the binary's glibc floor stays old.
 - `.github/workflows/release.yml` — calls `build.yml` and publishes its
   artifacts (including the APE) as a GitHub Release from a `v*` tag or a
   manual run.
 - `.github/workflows/ape-test.yml` — calls `build.yml` and runs the
   `voica-all.com` it packed on Linux, Windows and macOS runners. Linux
   proves the positive path with a PulseAudio null sink and a 440 Hz tone,
-  requiring a non-silent WAV at that frequency; before Pulse starts, and
+  requiring a non-silent WAV at that frequency and, through
+  `streamer.wasm`, chunked 440 Hz stream data plus a clean cancel; before
+  Pulse starts, and
   on the no-device Windows/macOS runners, a machine without a capture
   device must fail loudly (no WAV) instead of writing a silent take. It
   also checks the CLI's exit codes; a short take may still leave a
@@ -36,9 +42,10 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
 
 ## Rules
 
-- The bridge is the contract: apps import `voica.record` / `voica.log`
-  and nothing else. New capabilities go through the bridge deliberately,
-  never as ad-hoc imports.
+- The bridge is the contract: apps import `voica.record`,
+  `voica.record_start`, `voica.record_read`, `voica.record_cancel`, and
+  `voica.log` — nothing else. New capabilities go through the bridge
+  deliberately, never as ad-hoc imports.
 - Apps stay freestanding — no libc, no WASI. If an app needs a library,
   that's a design discussion, not a silent dependency.
 - WAMR stays pinned and fetched, not vendored; the tag lives in
@@ -54,4 +61,5 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
   the APE test runs the `voica-all.com` that packer builds, while a Release
   run packs its own. Don't copy build or packing steps into a caller.
 - Verify by running the loop: build, `cd dist`, run `./voica recorder.wasm`,
-  and check the WAV's format and duration.
+  and check the WAV's format and duration. `./voica streamer.wasm
+  --seconds 2` exercises the stream imports end to end.

@@ -5,6 +5,10 @@ name: APE test
 # file on Linux, Windows, and macOS runners and check the WAV it makes.
 # The Linux runner gets a PulseAudio null sink and a 440 Hz tone, so its
 # check proves real samples reached the file, not just a valid header.
+# The same leg streams that tone through streamer.wasm on the Linux host
+# build.yml packs into the APE: WAMR resolves the bridge's native
+# signatures when the app loads, so only an actual run catches a bad one
+# (record_read once declared three parameters where its import had two).
 # Before Pulse starts, the same leg runs the APE with no capture device and
 # requires a loud failure, proving the null backend is gone.
 # The hosted Windows and macOS runners are expected to have no capture
@@ -73,6 +77,21 @@ jobs:
         with:
           name: voica-all.com
 
+      # The streaming leg needs a host to run the demo: the APE carries
+      # only recorder.wasm, so take the same Linux host build.yml packs
+      # into it, plus the streaming app.
+      - name: Get the Linux host (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with:
+          name: voica-linux-x64
+
+      - name: Get the streaming app (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with:
+          name: streamer.wasm
+
       # Before Pulse exists, the shipped APE must take the no-device
       # path: nonzero exit, no WAV, and a clear message. This proves
       # the null backend is really gone on Linux too.
@@ -132,6 +151,28 @@ jobs:
           ./voica-all.com --seconds 5 --out take5.wav
           ${{ matrix.python }} ape/verify_wav.py take5.wav 4.9 5.1
           ${{ matrix.python }} ape/verify_tone.py take5.wav 440
+
+      # The stream imports are the one part of the bridge a compile cannot
+      # check: the host registers native signatures by hand, WAMR matches
+      # them when the module loads, and a mismatch still lets run() return.
+      # Streaming writes no WAV, so verify_stream.py reads the app's own
+      # per-chunk log: chunked tone data, the frame total, and a clean
+      # cancel after the completed take.
+      - name: Stream from the virtual microphone (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x voica-linux-x64
+          paplay --device=voica tone.wav >/dev/null 2>&1 &
+          tone_pid=$!
+          trap 'kill "$tone_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          rc=0
+          ./voica-linux-x64 streamer.wasm --seconds 2 >stream.log 2>stream.err || rc=$?
+          cat stream.log
+          cat stream.err
+          echo "streamer exited $rc"
+          ${{ matrix.python }} ape/verify_stream.py stream.log 2
+          test "$rc" -eq 0
 
       # Hosted Windows/macOS runners have no microphone. The contract is:
       # either a capture device exists and produces a valid WAV, or the

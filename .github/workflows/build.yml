@@ -1,8 +1,8 @@
 name: Build
 
 # The one build definition: the three hosts (macOS as one lipo'd universal
-# binary), recorder.wasm, and voica-all.com — the APE packed from those same
-# files. release.yml publishes the artifacts; ape-test.yml runs the APE.
+# binary), recorder.wasm, streamer.wasm, and voica-all.com — the APE packed
+# from those same files. release.yml publishes the artifacts; ape-test.yml runs the APE.
 # Each host is started here before upload — the shipped file, not the build
 # tree copy — so the binary users download is built and run by one set of
 # steps. Callable only (workflow_call).
@@ -106,7 +106,7 @@ jobs:
           overwrite: true
 
   app:
-    name: app (recorder.wasm)
+    name: app (recorder.wasm, streamer.wasm)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -114,10 +114,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y lld
       - name: Build recorder.wasm (built once — it runs on every host)
         run: clang --target=wasm32 -nostdlib -O2 -Wl,--no-entry -Wl,--export=run -o recorder.wasm app/recorder.c
+      - name: Build streamer.wasm (the streaming import set)
+        run: clang --target=wasm32 -nostdlib -O2 -ffreestanding -Wl,--no-entry -Wl,--export=run -o streamer.wasm app/streamer.c
       - uses: actions/upload-artifact@v4
         with:
           name: recorder.wasm
           path: recorder.wasm
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streamer.wasm
+          path: streamer.wasm
           if-no-files-found: error
           overwrite: true
 

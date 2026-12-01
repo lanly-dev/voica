@@ -1,9 +1,9 @@
 /*
- * The Voica host's audio bridge — the per-OS native code behind the one
- * function apps get: voica.record(). Built on miniaudio (vendored single
- * header): WASAPI on Windows, CoreAudio on macOS, ALSA/PulseAudio on
- * Linux. The WAV file is written by hand (fixed 44-byte PCM header,
- * sizes patched at close): in miniaudio 0.11.22 the WAV encoder backend
+ * The Voica host's audio bridge — the per-OS native code behind the file
+ * recorder and the streaming PCM API apps get. Built on miniaudio
+ * (vendored single header): WASAPI on Windows, CoreAudio on macOS,
+ * ALSA/PulseAudio on Linux. The WAV file is written by hand (fixed 44-byte
+ * PCM header, sizes patched at close): in miniaudio 0.11.22 the WAV encoder backend
  * lives under the decoding gate, so MA_NO_DECODING silently removes it —
  * writing the one fixed format directly keeps every size trim on.
  */
@@ -48,9 +48,36 @@ typedef struct {
     ma_uint64 targetFrames;
 } wav_writer;
 
+#define STREAM_RING_BYTES (64 * 1024)
+#define STREAM_POLL_MS 5
+
+/* A pull-based capture session. The audio callback owns the write side of
+ * the ring; record_read() owns the read side. The mutex is the only shared
+ * state between them. The ring is deliberately small (about two seconds
+ * at 16 kHz): a streaming app is expected to consume chunks as they
+ * arrive, and an app that falls behind gets a loud failure, not silently
+ * dropped samples. */
+typedef struct {
+    ma_device device;
+    ma_mutex lock;
+    unsigned char *pRing;
+    ma_uint32 ringSize;   /* bytes */
+    ma_uint32 ringRead;   /* bytes */
+    ma_uint32 ringWrite;  /* bytes */
+    ma_uint64 framesCaptured;
+    ma_uint64 targetFrames;
+    ma_uint32 sampleRate;
+    int timeoutMs;
+    int done;
+    int failed;
+    int failureReason;    /* 1 = ring overflow, 2 = capture stopped short */
+    int cancelled;
+} stream_session;
+
 /* Host command-line overrides (see bridge.h). */
 static int g_seconds_override = -1;
 static const char *g_output_override = NULL;
+static stream_session *g_stream = NULL;
 
 void voica_bridge_set_seconds_override(int seconds) { g_seconds_override = seconds; }
 void voica_bridge_set_output_override(const char *path) { g_output_override = path; }
@@ -127,7 +154,231 @@ static void on_data(ma_device *pDevice, void *pOutput, const void *pInput, ma_ui
     }
 }
 
+static ma_uint32 stream_ring_used(const stream_session *pSession) {
+    if (pSession->ringWrite >= pSession->ringRead) {
+        return pSession->ringWrite - pSession->ringRead;
+    }
+    return pSession->ringSize - (pSession->ringRead - pSession->ringWrite);
+}
+
+static void report_stream_failure(const stream_session *pSession) {
+    if (pSession->failureReason == 1) {
+        fprintf(stderr, "voica: capture buffer overflow; the app read too slowly\n");
+        return;
+    }
+    fprintf(stderr, "voica: capture stopped short: %llu of %llu frames (%.2f s of %.2f s)\n",
+            (unsigned long long)pSession->framesCaptured,
+            (unsigned long long)pSession->targetFrames,
+            (double)pSession->framesCaptured / (double)pSession->sampleRate,
+            (double)pSession->targetFrames / (double)pSession->sampleRate);
+}
+
+/* Stop the device before tearing down the state it is still using. The
+ * caller must not hold the session lock here: the capture callback takes
+ * it, and ma_device_stop waits for that callback to finish. */
+static int stream_finish(stream_session *pSession, int result) {
+    if (g_stream == pSession) {
+        g_stream = NULL;
+    }
+    ma_device_stop(&pSession->device);
+    ma_device_uninit(&pSession->device);
+    ma_mutex_uninit(&pSession->lock);
+    free(pSession->pRing);
+    free(pSession);
+    return result;
+}
+
+static void on_stream_data(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount) {
+    stream_session *pSession = (stream_session *)pDevice->pUserData;
+    (void)pOutput;
+    if (pSession == NULL || pInput == NULL || frameCount == 0) {
+        return;
+    }
+
+    ma_mutex_lock(&pSession->lock);
+    if (!pSession->done && !pSession->failed && !pSession->cancelled) {
+        ma_uint64 remaining = pSession->targetFrames - pSession->framesCaptured;
+        ma_uint64 framesToWrite = frameCount;
+        if (framesToWrite > remaining) {
+            framesToWrite = remaining;
+        }
+        if (framesToWrite > 0) {
+            ma_uint64 bytesNeeded = framesToWrite * BLOCK_ALIGN;
+            ma_uint32 used = stream_ring_used(pSession);
+            ma_uint32 freeBytes = used <= pSession->ringSize - BLOCK_ALIGN
+                                      ? pSession->ringSize - used - BLOCK_ALIGN
+                                      : 0;
+            if (bytesNeeded > freeBytes) {
+                pSession->failed = 1;
+                pSession->failureReason = 1;
+            } else {
+                ma_uint32 bytes = (ma_uint32)bytesNeeded;
+                ma_uint32 first = pSession->ringSize - pSession->ringWrite;
+                if (first > bytes) {
+                    first = bytes;
+                }
+                memcpy(pSession->pRing + pSession->ringWrite, pInput, first);
+                if (bytes > first) {
+                    memcpy(pSession->pRing, (const unsigned char *)pInput + first, bytes - first);
+                }
+                pSession->ringWrite = (pSession->ringWrite + bytes) % pSession->ringSize;
+                pSession->framesCaptured += framesToWrite;
+                if (pSession->framesCaptured >= pSession->targetFrames) {
+                    pSession->done = 1;
+                }
+            }
+        }
+    }
+    ma_mutex_unlock(&pSession->lock);
+}
+
+int voica_bridge_stream_start(int seconds) {
+    if (g_stream != NULL) {
+        fprintf(stderr, "voica: a capture stream is already active\n");
+        return 1;
+    }
+
+    if (g_seconds_override > 0) seconds = g_seconds_override;
+    if (seconds < 1) seconds = 1;
+    if (seconds > VOICA_MAX_SECONDS) seconds = VOICA_MAX_SECONDS;
+
+    stream_session *pSession = (stream_session *)calloc(1, sizeof(*pSession));
+    if (pSession == NULL) {
+        fprintf(stderr, "voica: out of memory starting capture stream\n");
+        return 1;
+    }
+    if (ma_mutex_init(&pSession->lock) != MA_SUCCESS) {
+        fprintf(stderr, "voica: failed to initialize capture lock\n");
+        free(pSession);
+        return 1;
+    }
+    pSession->pRing = (unsigned char *)malloc(STREAM_RING_BYTES);
+    if (pSession->pRing == NULL) {
+        fprintf(stderr, "voica: out of memory allocating capture ring\n");
+        ma_mutex_uninit(&pSession->lock);
+        free(pSession);
+        return 1;
+    }
+    pSession->ringSize = STREAM_RING_BYTES;
+
+    ma_device_config deviceConfig = ma_device_config_init(ma_device_type_capture);
+    deviceConfig.capture.format = ma_format_s16;
+    deviceConfig.capture.channels = CHANNELS;
+    deviceConfig.sampleRate = SAMPLE_RATE;
+    deviceConfig.dataCallback = on_stream_data;
+    deviceConfig.pUserData = pSession;
+
+    if (ma_device_init(NULL, &deviceConfig, &pSession->device) != MA_SUCCESS) {
+        fprintf(stderr, "voica: no capture device available\n");
+        free(pSession->pRing);
+        ma_mutex_uninit(&pSession->lock);
+        free(pSession);
+        return 1;
+    }
+
+    pSession->sampleRate = pSession->device.sampleRate;
+    if (pSession->sampleRate == 0) {
+        fprintf(stderr, "voica: capture device reported no sample rate\n");
+        ma_device_uninit(&pSession->device);
+        free(pSession->pRing);
+        ma_mutex_uninit(&pSession->lock);
+        free(pSession);
+        return 1;
+    }
+    if (pSession->sampleRate != SAMPLE_RATE) {
+        fprintf(stderr, "voica: streaming at %u Hz, not %u Hz\n",
+                (unsigned)pSession->sampleRate, (unsigned)SAMPLE_RATE);
+    }
+    pSession->targetFrames = (ma_uint64)seconds * pSession->sampleRate;
+    pSession->timeoutMs = seconds * 3000 + 2000;
+
+    if (ma_device_start(&pSession->device) != MA_SUCCESS) {
+        fprintf(stderr, "voica: failed to start capture device\n");
+        ma_device_uninit(&pSession->device);
+        free(pSession->pRing);
+        ma_mutex_uninit(&pSession->lock);
+        free(pSession);
+        return 1;
+    }
+
+    g_stream = pSession;
+    return 0;
+}
+
+int voica_bridge_stream_read(void *buffer, int maxBytes) {
+    stream_session *pSession = g_stream;
+    if (pSession == NULL) {
+        return -1;
+    }
+    if (buffer == NULL || maxBytes < BLOCK_ALIGN) {
+        return -1;
+    }
+
+    ma_uint32 maxBytes32 = (ma_uint32)maxBytes;
+    int waitedMs = 0;
+    for (;;) {
+        ma_mutex_lock(&pSession->lock);
+        ma_uint32 used = stream_ring_used(pSession);
+        if (used > 0) {
+            ma_uint32 bytes = used < maxBytes32 ? used : maxBytes32;
+            bytes -= bytes % BLOCK_ALIGN;
+            if (bytes == 0) {
+                ma_mutex_unlock(&pSession->lock);
+                return -1;
+            }
+            ma_uint32 first = pSession->ringSize - pSession->ringRead;
+            if (first > bytes) {
+                first = bytes;
+            }
+            memcpy(buffer, pSession->pRing + pSession->ringRead, first);
+            if (bytes > first) {
+                memcpy((unsigned char *)buffer + first, pSession->pRing, bytes - first);
+            }
+            pSession->ringRead = (pSession->ringRead + bytes) % pSession->ringSize;
+            ma_mutex_unlock(&pSession->lock);
+            return (int)bytes;
+        }
+        if (pSession->failed) {
+            int result = -1;
+            ma_mutex_unlock(&pSession->lock);
+            report_stream_failure(pSession);
+            return stream_finish(pSession, result);
+        }
+        if (pSession->done) {
+            ma_mutex_unlock(&pSession->lock);
+            return stream_finish(pSession, 0);
+        }
+        ma_mutex_unlock(&pSession->lock);
+
+        if (waitedMs >= pSession->timeoutMs) {
+            ma_mutex_lock(&pSession->lock);
+            pSession->failed = 1;
+            pSession->failureReason = 2;
+            ma_mutex_unlock(&pSession->lock);
+            report_stream_failure(pSession);
+            return stream_finish(pSession, -1);
+        }
+        sleep_ms(STREAM_POLL_MS);
+        waitedMs += STREAM_POLL_MS;
+    }
+}
+
+int voica_bridge_stream_cancel(void) {
+    stream_session *pSession = g_stream;
+    if (pSession == NULL) {
+        return 0;
+    }
+    ma_mutex_lock(&pSession->lock);
+    pSession->cancelled = 1;
+    ma_mutex_unlock(&pSession->lock);
+    return stream_finish(pSession, 0);
+}
+
 int voica_bridge_record(const char *outputPath, int seconds) {
+    if (g_stream != NULL) {
+        fprintf(stderr, "voica: a capture stream is already active\n");
+        return 1;
+    }
     /* Host overrides win over the app's request (see bridge.h). */
     if (g_output_override != NULL) outputPath = g_output_override;
     if (g_seconds_override > 0) seconds = g_seconds_override;

@@ -29,6 +29,8 @@ if exist "build\Release\voica.exe" (
 )
 clang --target=wasm32 -nostdlib -O2 -Wl,--no-entry -Wl,--export=run -o dist\recorder.wasm app\recorder.c
 if errorlevel 1 exit /b 1
+clang --target=wasm32 -nostdlib -O2 -ffreestanding -Wl,--no-entry -Wl,--export=run -o dist\streamer.wasm app\streamer.c
+if errorlevel 1 exit /b 1
 
-echo built dist\voica.exe and dist\recorder.wasm
+echo built dist\voica.exe, dist\recorder.wasm and dist\streamer.wasm
 echo run it:  cd dist ^&^& voica recorder.wasm

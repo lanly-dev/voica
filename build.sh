@@ -20,6 +20,8 @@ mkdir -p dist
 cp build/voica dist/
 clang --target=wasm32 -nostdlib -O2 -Wl,--no-entry -Wl,--export=run \
   -o dist/recorder.wasm app/recorder.c
+clang --target=wasm32 -nostdlib -O2 -ffreestanding -Wl,--no-entry -Wl,--export=run \
+  -o dist/streamer.wasm app/streamer.c
 
 ls -la dist/
-echo "run it:  cd dist && ./voica recorder.wasm"
+echo "run it:  cd dist && ./voica recorder.wasm   (streaming demo: ./voica streamer.wasm)"

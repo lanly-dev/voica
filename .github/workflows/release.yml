@@ -1,7 +1,7 @@
 name: Release
 
 # Build every host, the demo app, and voica-all.com (the one APE binary with
-# all hosts inside it), then publish all five as one GitHub Release. build.yml
+# all hosts inside it), then publish all six as one GitHub Release. build.yml
 # starts each host before uploading it and packs the APE from those same
 # files, so every asset here comes from one build and one packer. The release
 # job only downloads and publishes. Fire it by pushing a tag (v*) or from the
