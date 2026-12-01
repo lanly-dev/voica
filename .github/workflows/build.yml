@@ -1,0 +1,121 @@
+name: Build
+
+# The one build definition: the three hosts (macOS as one lipo'd universal
+# binary) and recorder.wasm. release.yml publishes these artifacts and
+# ape-test.yml packs and runs them. Each host is started here before upload —
+# the shipped file, not the build tree copy — so the binary users download is
+# built and run by one set of steps. Callable only (workflow_call).
+
+on:
+  workflow_call:
+
+# Least privilege: this build only reads the repo. release.yml's write token
+# stays in its own release job.
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: host (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # `artifact` is both the uploaded artifact name and the file it holds,
+        # so a merge-multiple download keeps that name for release-files/ and
+        # ape/payloads/ (see ape/gen_payloads.py). Rename it in both places.
+        include:
+          # Linux host on 22.04 on purpose: a host built on the newest
+          # Ubuntu demands the newest glibc and won't run on older
+          # systems (v0.0.1's linux host needs GLIBC_2.43). The image is
+          # deprecated (retires 2027-04-17): when it goes, build in an
+          # ubuntu:22.04 container on a supported runner rather than
+          # falling back to ubuntu-latest, which raises every user's floor.
+          - name: linux-x64
+            os: ubuntu-22.04
+            artifact: voica-linux-x64
+          - name: win32-x64
+            os: windows-latest
+            artifact: voica-win32-x64.exe
+          - name: darwin-universal
+            os: macos-latest
+            artifact: voica-darwin-universal
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch WAMR (pinned)
+        shell: bash
+        run: |
+          mkdir -p third_party
+          curl -sL "https://github.com/bytecodealliance/wasm-micro-runtime/archive/refs/tags/WAMR-2.4.6.tar.gz" | tar xz -C third_party
+          mv "third_party/wasm-micro-runtime-WAMR-2.4.6" third_party/wasm-micro-runtime
+
+      - name: Build host (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S host -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          strip -o voica-linux-x64 build/voica
+          # The stripped file users download must start on the runner that set
+          # its glibc floor: no args is the usage error (exit 2), reached
+          # before WAMR loads or audio opens, so this is a pure loader check.
+          rc=0
+          ./voica-linux-x64 || rc=$?
+          test "$rc" -eq 2
+
+      - name: Build host (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S host -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = if (Test-Path build/Release/voica.exe) { "build/Release/voica.exe" } else { "build/voica.exe" }
+          Copy-Item $exe voica-win32-x64.exe
+          # The copied file users download must start: no args is the usage
+          # error (exit 2), reached before WAMR loads or audio opens.
+          & .\voica-win32-x64.exe 2>$null
+          if ($LASTEXITCODE -ne 2) { Write-Error "voica-win32-x64 exited $LASTEXITCODE, expected the usage exit 2"; exit 1 }
+          # The pwsh wrapper exits with $LASTEXITCODE; don't hand it the 2 it
+          # just expected.
+          exit 0
+
+      - name: Build host (macOS, both archs + lipo universal)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S host -B build-arm64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-arm64 -j
+          cmake -S host -B build-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DWAMR_BUILD_TARGET=X86_64
+          cmake --build build-x64 -j
+          lipo -create -output voica-darwin-universal build-arm64/voica build-x64/voica
+          strip voica-darwin-universal
+          # The lipo'd, stripped file users download must start: no args is
+          # the usage error (exit 2), before WAMR loads or audio opens.
+          rc=0
+          ./voica-darwin-universal || rc=$?
+          test "$rc" -eq 2
+
+      # A host that produced no file must fail here, not become a Release
+      # missing one platform (or an APE missing a payload).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+          overwrite: true
+
+  app:
+    name: app (recorder.wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install lld (wasm linker for clang)
+        run: sudo apt-get update && sudo apt-get install -y lld
+      - name: Build recorder.wasm (built once — it runs on every host)
+        run: clang --target=wasm32 -nostdlib -O2 -Wl,--no-entry -Wl,--export=run -o recorder.wasm app/recorder.c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recorder.wasm
+          path: recorder.wasm
+          if-no-files-found: error
+          overwrite: true

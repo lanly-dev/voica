@@ -76,7 +76,13 @@ GitHub Release with `voica-linux-x64`, `voica-win32-x64.exe`,
 `voica-darwin-universal` (both Mac archs lipo-merged), the one
 `recorder.wasm` that runs on all of them — and `voica-all.com`, the
 single APE binary with all three hosts and the wasm inside it:
-download that one file, run it on any OS, nothing to install.
+download that one file, run it on any OS, nothing to install. The hosts
+and `recorder.wasm` come from `.github/workflows/build.yml`: one build
+definition, which starts each host before uploading it, so every host
+you download is one the pipeline built and ran, and the APE is packed
+from those same artifacts. The Linux host is built on Ubuntu 22.04 —
+and started there — so it still runs on glibc older than the newest
+runners ship.
 
 ## Measured sizes (Linux x64, first build)
 

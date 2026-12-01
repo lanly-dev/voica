@@ -17,12 +17,16 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
   `voica-all.com` are gitignored.
 - `build.sh` / `build.bat` — fetch the pinned WAMR into `third_party/`,
   build host + app into `dist/`.
-- `.github/workflows/release.yml` — builds the three hosts (macOS as one
-  lipo'd universal binary) and `recorder.wasm`, publishing them as a
+- `.github/workflows/build.yml` — the one build definition, callable only
+  (`workflow_call`): the three hosts (macOS as one lipo'd universal
+  binary) and `recorder.wasm`, uploaded as artifacts. The Linux host is
+  built on 22.04 so the binary's glibc floor stays old.
+- `.github/workflows/release.yml` — calls `build.yml`, packs the same
+  artifacts into `voica-all.com`, and publishes them (plus the APE) as a
   GitHub Release from a `v*` tag or a manual run.
-- `.github/workflows/ape-test.yml` — packs the same three hosts +
-  `recorder.wasm` into `voica-all.com` and runs it on Linux, Windows and
-  macOS runners, checking the WAV and the CLI's exit codes.
+- `.github/workflows/ape-test.yml` — calls `build.yml`, packs the same
+  artifacts into `voica-all.com`, and runs it on Linux, Windows and macOS
+  runners, checking the WAV and the CLI's exit codes.
 
 ## Rules
 
@@ -32,9 +36,13 @@ per-OS hosts (WAMR interpreter + a miniaudio `record` bridge).
 - Apps stay freestanding — no libc, no WASI. If an app needs a library,
   that's a design discussion, not a silent dependency.
 - WAMR stays pinned and fetched, not vendored; the tag lives in
-  `build.sh`, `build.bat`, `.github/workflows/release.yml`,
-  `.github/workflows/ape-test.yml`, and `README.md` — bump them all
-  together.
+  `build.sh`, `build.bat`, `.github/workflows/build.yml`, and `README.md`
+  — bump them all together.
 - No absolute local paths in anything committed — repo-relative only.
+- The host and app builds live only in `.github/workflows/build.yml`; the
+  release and the APE test consume its artifacts, so the binary users
+  download is the one CI tested. Don't copy build steps into a caller. The
+  APE packer is the one duplicate: both workflows pack `voica-all.com`
+  from those same artifacts.
 - Verify by running the loop: build, `cd dist`, run `./voica recorder.wasm`,
   and check the WAV's format and duration.
