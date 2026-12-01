@@ -76,7 +76,9 @@ GitHub Release with `voica-linux-x64`, `voica-win32-x64.exe`,
 `voica-darwin-universal` (both Mac archs lipo-merged), the one
 `recorder.wasm` that runs on all of them — and `voica-all.com`, the
 single APE binary with all three hosts and the wasm inside it:
-download that one file, run it on any OS, nothing to install. All five
+download that one file, run it on any OS, nothing to install. APE stands
+for Actually Portable Executable: a Cosmopolitan format that packs
+native code for several operating systems into one file. All five
 come from `.github/workflows/build.yml`: one build definition that
 starts each host before uploading it — so every host you download is one
 the pipeline built and ran — and packs the APE from those same
