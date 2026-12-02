@@ -1,6 +1,9 @@
 third_party/
 build/
 dist/
+lab/*.com
+lab/*.exe
+lab/*.wasm
 *.wav
 ape/payloads/
 ape/payloads.h
