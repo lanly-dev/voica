@@ -22,6 +22,10 @@ jobs:
   build:
     name: build (hosts + app + APE)
     uses: ./.github/workflows/build.yml
+    with:
+      # The binaries must report the tag being published, not the last one:
+      # a manual dispatch builds before its tag exists on the commit.
+      version: ${{ inputs.tag || github.ref_name }}
 
   release:
     name: release
@@ -33,6 +37,34 @@ jobs:
         with:
           path: release-files
           merge-multiple: true
+      # A mismatched build must never ship. Every published binary has to
+      # name the tag being released. A release build pins that tag, so the
+      # output is exactly `voica <tag>`; requiring the whole string also
+      # catches a build that merely starts with it (three commits after
+      # it). The Windows and macOS hosts cannot execute on this runner, so
+      # there the check is that the same tag is baked into the binary.
+      - name: Check the published versions
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          want="${TAG#v}"
+          chmod +x release-files/voica-linux-x64 release-files/voica-all.com
+          for exe in release-files/voica-linux-x64 release-files/voica-all.com; do
+            got=$("./$exe" --version)
+            echo "$exe: '$got' (tag $want)"
+            if [ "$got" != "voica $want" ]; then
+              echo "$exe reports '$got', not 'voica $want'" >&2
+              exit 1
+            fi
+          done
+          for bin in release-files/voica-win32-x64.exe release-files/voica-darwin-universal; do
+            if ! grep -qaF "$want" "$bin"; then
+              echo "$bin does not carry version $want" >&2
+              exit 1
+            fi
+            echo "$bin carries $want"
+          done
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
