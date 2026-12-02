@@ -124,22 +124,59 @@ shortfall, the app logs `record failed`, and `voica` exits non-zero.
 The WAV header is written from the rate the frames are actually
 delivered at, so a file never claims a tempo its samples do not have.
 
-Releases are built by the **Release** workflow (`.github/workflows/`):
-push a `v*` tag or run it from the Actions tab, and it publishes a
-GitHub Release with `voica-linux-x64`, `voica-win32-x64.exe`,
-`voica-darwin-universal` (both Mac archs lipo-merged), the `recorder.wasm`
-and `streamer.wasm` demos that run on all of them — and `voica-all.com`,
-the single APE binary with all three hosts and the wasm inside it:
-download that one file, run it on any OS, nothing to install. APE stands
-for Actually Portable Executable: a Cosmopolitan format that packs
-native code for several operating systems into one file. All six
-come from `.github/workflows/build.yml`: one build definition that
-starts each host before uploading it — so every host you download is one
-the pipeline built and ran — and packs the APE from those same
-artifacts. The APE test workflow uses that same definition, so the
-one-binary route is exercised by the packer the release uses. The Linux
-host is built on Ubuntu 22.04 — and started there — so it still runs on
-glibc older than the newest runners ship.
+## Release files
+
+A GitHub Release is published by the **Release** workflow
+(`.github/workflows/release.yml`) when a `v*` tag is pushed, or from the
+Actions tab, which asks for the tag to create. It ships six files, all
+produced by the one build definition in `build.yml`, which starts every
+host before uploading it — so each binary you download is one the
+pipeline built and ran:
+
+| File | What it is | Use it when |
+| --- | --- | --- |
+| `voica-linux-x64` | Linux x64 host, stripped. Built on Ubuntu 22.04, so its glibc floor is older than the newest runners'. | You run `.wasm` apps on Linux. |
+| `voica-win32-x64.exe` | Windows x64 host. | You run `.wasm` apps on Windows. |
+| `voica-darwin-universal` | macOS host for Apple silicon and Intel (arm64 and x64 lipo-merged). | You run `.wasm` apps on macOS. |
+| `recorder.wasm` | The demo from `app/recorder.c`: records 3 seconds to `voica-out.wav`. | You want to check a host end to end, or a starting point for your own app. |
+| `streamer.wasm` | The streaming demo: per-chunk level and pitch, then a cancelled take. | You want to watch the `record_read` loop run. |
+| `voica-all.com` | The APE: the three hosts and `recorder.wasm` in one file. | You want to record with nothing to install. |
+
+The hosts are the same runtime, so one `.wasm` runs on all of them. Take
+the host for the machine and give it your app:
+
+```sh
+./voica-linux-x64 recorder.wasm 5          # Linux
+voica-win32-x64.exe recorder.wasm 5        # Windows
+./voica-darwin-universal recorder.wasm 5   # macOS
+```
+
+`voica-all.com` is the shortcut for "just let me record": it already
+carries `recorder.wasm`, so its arguments are the recording options, not
+an app path. The first run extracts the host and app to `~/.voica-all`,
+overwriting whatever was there, so a newer download is never stale:
+
+```sh
+chmod +x voica-all.com                    # once, on macOS and Linux
+./voica-all.com 5 --out take5.wav
+```
+
+Every file answers `--version` with the tag it was built from, which is
+how two downloads are told apart; `--help` lists the options and exit
+statuses without an app:
+
+```sh
+./voica-linux-x64 --version   # e.g. voica 0.0.3
+./voica-all.com --version
+```
+
+APE stands for Actually Portable Executable: a Cosmopolitan format that
+packs native code for several operating systems into one file. The APE
+test workflow runs the `voica-all.com` from this same build definition
+on all three systems, so the one-file route is exercised on every
+change. A macOS binary downloaded in a browser carries the quarantine
+flag; if Gatekeeper refuses it, `xattr -d com.apple.quarantine <file>`
+clears that.
 
 ## Measured sizes (Linux x64, first build)
 
