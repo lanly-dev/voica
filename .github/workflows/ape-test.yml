@@ -205,6 +205,7 @@ jobs:
           Remove-Item voica-out.wav -ErrorAction SilentlyContinue
           $out = & .\voica-all.exe 2>&1
           $code = $LASTEXITCODE
+          Write-Host "voica-all exited $code"
           $out | Write-Host
           if ($code -eq 0) {
             ${{ matrix.python }} ape/verify_wav.py voica-out.wav
@@ -219,6 +220,12 @@ jobs:
               Write-Error "wrote a WAV without a capture device"
               exit 1
             }
+            # Accepting a no-device failure leaves the host's nonzero code in
+            # $LASTEXITCODE, and the runner appends
+            # `if ((Test-Path variable:\LASTEXITCODE)) { exit $LASTEXITCODE }`
+            # to every pwsh step. Without this exit, the step would fail on
+            # the very code it just accepted.
+            exit 0
           }
 
       - name: Test exit-code propagation (Unix — host exit 2 must come back as 2, not 1 or 256)
