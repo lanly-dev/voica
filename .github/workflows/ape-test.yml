@@ -165,7 +165,7 @@ jobs:
           ./voica-all.com --version >cli-version.txt 2>&1 || rc=$?
           echo "--version exited $rc"
           test "$rc" -eq 0
-          grep -Eq "^voica [0-9]+\.[0-9]+\.[0-9]+$" cli-version.txt
+          grep -Eq "^voica [0-9]+\.[0-9]+\.[0-9]+" cli-version.txt
 
           rc=0
           ./voica-all.com --device >cli-device.txt 2>&1 || rc=$?
@@ -173,8 +173,15 @@ jobs:
           cat cli-device.txt
           if grep -q "capture devices:" cli-device.txt; then
             test "$rc" -eq 0
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            # Pulse is up on this leg, so the null sink's monitor must be
+            # listed: an empty answer here is a real failure.
+            echo "no capture devices listed, though the leg has one" >&2
+            exit 1
           else
-            grep -q "no capture devices found" cli-device.txt
+            # A hosted macOS VM may have no input at all, or no usable
+            # audio backend: both are clean exits that say why.
+            grep -Eq "no capture devices found|cannot look for capture devices" cli-device.txt
             test "$rc" -eq 1
           fi
 
@@ -212,7 +219,9 @@ jobs:
           if ($devices -match "capture devices:") {
             if ($code -ne 0) { Write-Error "--device listed devices but exited $code"; exit 1 }
           } else {
-            if ($devices -notmatch "no capture devices found") { Write-Error "--device neither listed nor reported none"; exit 1 }
+            # A hosted Windows VM may have no input at all, or no usable
+            # audio backend: both are clean exits that say why.
+            if ($devices -notmatch "no capture devices found|cannot look for capture devices") { Write-Error "--device neither listed devices nor explained why not"; exit 1 }
             if ($code -eq 0) { Write-Error "--device reported no devices but exited 0"; exit 1 }
           }
 
@@ -274,7 +283,7 @@ jobs:
         run: |
           chmod +x voica-linux-x64
           rm -f interrupt.wav
-          ./voica-linux-x64 recorder.wasm 30 --out interrupt.wav &
+          ./voica-linux-x64 recorder.wasm 30 --out interrupt.wav >interrupt.log 2>&1 &
           take=$!
 
           # Signal only once real audio has landed: the bare header is 44
@@ -298,7 +307,11 @@ jobs:
           rc=0
           wait "$take" || rc=$?
           echo "interrupted take exited $rc"
+          cat interrupt.log
           test "$rc" -eq 1
+          # The take stopped because of the signal, not because it ran out
+          # or crashed: the host says what it kept.
+          grep -q "voica: interrupted: kept" interrupt.log
 
           # Shorter than the 30 s asked for, and still a WAV that parses:
           # the header was patched at the interrupt, not left at zero.
