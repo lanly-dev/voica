@@ -38,11 +38,13 @@ jobs:
           path: release-files
           merge-multiple: true
       # A mismatched build must never ship. Every published binary has to
-      # name the tag being released. A release build pins that tag, so the
-      # output is exactly `voica <tag>`; requiring the whole string also
-      # catches a build that merely starts with it (three commits after
-      # it). The Windows and macOS hosts cannot execute on this runner, so
-      # there the check is that the same tag is baked into the binary.
+      # name the tag being released, and "starts with" is not enough: a
+      # build three commits after the tag reports `voica <tag>-3-g...`,
+      # which has the right prefix and the wrong version. The runnable
+      # binaries are asked directly and must print exactly `voica <tag>`.
+      # The Windows and macOS hosts cannot execute on this runner, so there
+      # the check is the version as a NUL-terminated literal — `0.1.0\0` is
+      # exact, where a substring match would accept `0.1.0-3-g...` too.
       - name: Check the published versions
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
@@ -58,11 +60,17 @@ jobs:
             fi
           done
           for bin in release-files/voica-win32-x64.exe release-files/voica-darwin-universal; do
-            if ! grep -qaF "$want" "$bin"; then
-              echo "$bin does not carry version $want" >&2
-              exit 1
-            fi
-            echo "$bin carries $want"
+            python3 - "$bin" "$want" <<'PY'
+          import sys
+          path, want = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          if want.encode() + b"\0" in data:
+              print(f"{path} carries {want}")
+              raise SystemExit(0)
+          at = data.find(want.encode())
+          seen = repr(data[at:at + 64].split(b"\0", 1)[0]) if at >= 0 else "no such string"
+          raise SystemExit(f"{path} does not carry version {want} (found {seen})")
+          PY
           done
 
       - name: Create GitHub Release
