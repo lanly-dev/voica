@@ -78,6 +78,9 @@ compiled with `clang --target=wasm32`; on Debian/Ubuntu that's the
 cd dist
 ./voica recorder.wasm
 ./voica streamer.wasm --seconds 2   # per-chunk stats, then a cancelled take
+./voica --help                      # options and exit statuses, no app needed
+./voica --version
+./voica --device                    # list the capture devices this machine has
 ```
 
 ### Recording options
@@ -90,6 +93,18 @@ the overrides win over the app's request:
 ./voica recorder.wasm 10                    # record 10 seconds
 ./voica recorder.wasm --seconds 5 --out take5.wav
 ```
+
+`--device` prints the capture devices this machine has, numbered from
+`[0]` and marking the system default, then exits; recordings always use
+that default. `--help` (`-h`) and `--version` (`-V`) answer without an
+app. On Windows a path is UTF-8 end to end: the host reads the real
+Unicode command line and widens paths for the file APIs instead of
+handing UTF-8 to the ANSI-codepage `fopen()`, so a non-ASCII `--out` name
+works. Ctrl-C ends a take cleanly — capture stops, the WAV header is
+patched, and the host prints how much it kept and exits 1: the file
+plays, but the take is unfinished. A denied microphone permission (macOS
+TCC, Windows privacy settings) is reported as exactly that, with where to
+grant it, instead of the misleading "no capture device available".
 
 A take length must be a whole number of seconds from 1 to 3600.
 Anything else — `0`, `-5`, `10x`, a flag with no value, or `--out`

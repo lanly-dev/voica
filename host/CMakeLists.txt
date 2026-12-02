@@ -53,4 +53,8 @@ target_include_directories(voica PRIVATE ${WAMR_ROOT_DIR}/core/iwasm/include)
 target_link_libraries(voica vmlib)
 if(NOT WIN32)
   target_link_libraries(voica -lm -ldl -lpthread)
+else()
+  # CommandLineToArgvW: read the real UTF-16 command line so a non-ASCII
+  # path arrives as UTF-8 instead of the ANSI codepage.
+  target_link_libraries(voica shell32)
 endif()

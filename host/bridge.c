@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -37,6 +38,127 @@
 #define CHANNELS 1
 #define BITS_PER_SAMPLE 16
 #define BLOCK_ALIGN (CHANNELS * BITS_PER_SAMPLE / 8)
+
+/* ---- file paths (UTF-8 everywhere) ---- */
+
+#ifdef _WIN32
+/* fopen()/remove() take an ANSI-codepage path on Windows, so a UTF-8
+ * name — from --out or from the app — becomes mojibake or "not found"
+ * for any character outside the local codepage. The host keeps every
+ * path as UTF-8 and widens it here, at the one place that touches the OS. */
+static wchar_t *wide_from_utf8(const char *text) {
+    int need = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    if (need <= 0) return NULL;
+    wchar_t *wide = (wchar_t *)malloc((size_t)need * sizeof(wchar_t));
+    if (wide == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, need) <= 0) {
+        free(wide);
+        return NULL;
+    }
+    return wide;
+}
+#endif
+
+FILE *voica_host_fopen(const char *path, const char *mode) {
+#ifdef _WIN32
+    wchar_t *widePath = wide_from_utf8(path);
+    wchar_t *wideMode = wide_from_utf8(mode);
+    FILE *pFile = (widePath != NULL && wideMode != NULL) ? _wfopen(widePath, wideMode) : NULL;
+    free(widePath);
+    free(wideMode);
+    return pFile;
+#else
+    return fopen(path, mode);
+#endif
+}
+
+int voica_host_remove(const char *path) {
+#ifdef _WIN32
+    wchar_t *widePath = wide_from_utf8(path);
+    int rc = (widePath != NULL) ? _wremove(widePath) : -1;
+    free(widePath);
+    return rc;
+#else
+    return remove(path);
+#endif
+}
+
+/* ---- Ctrl-C ---- */
+
+/* The handler only raises a flag: the capture loops poll it and take the
+ * same stop/patch/close path as a finished take, so an interrupted WAV is
+ * a playable file rather than a 44-byte header claiming zero samples. */
+static volatile sig_atomic_t g_interrupted = 0;
+
+static void on_interrupt(int sig) {
+    (void)sig;
+    g_interrupted = 1;
+}
+
+void voica_bridge_install_signal_handlers(void) {
+    signal(SIGINT, on_interrupt);
+#ifdef SIGBREAK
+    signal(SIGBREAK, on_interrupt); /* Ctrl-Break: Windows' other interrupt */
+#endif
+#ifdef SIGTERM
+    signal(SIGTERM, on_interrupt);  /* kill, and a launcher shutting down */
+#endif
+}
+
+/* ---- capture devices ---- */
+
+/* --device answers "what could I record from?", so it opens the backend
+ * long enough to ask and closes it again. Recording keeps using
+ * miniaudio's implicit default context: one init path, the one every
+ * host already exercises. */
+int voica_bridge_list_devices(void) {
+    ma_context context;
+    ma_result result = ma_context_init(NULL, 0, NULL, &context);
+    if (result != MA_SUCCESS) {
+        fprintf(stderr, "voica: cannot look for capture devices: %s\n", ma_result_description(result));
+        return -1;
+    }
+
+    ma_device_info *pInfos = NULL;
+    ma_uint32 count = 0;
+    result = ma_context_get_devices(&context, NULL, NULL, &pInfos, &count);
+    if (result != MA_SUCCESS) {
+        fprintf(stderr, "voica: cannot list capture devices: %s\n", ma_result_description(result));
+        ma_context_uninit(&context);
+        return -1;
+    }
+
+    if (count == 0) {
+        fprintf(stderr, "voica: no capture devices found\n");
+    } else {
+        printf("capture devices:\n");
+        for (ma_uint32 i = 0; i < count; i++) {
+            printf("  [%u] %s%s\n", (unsigned)i, pInfos[i].name,
+                   pInfos[i].isDefault ? " (system default)" : "");
+        }
+        fflush(stdout);
+    }
+    ma_context_uninit(&context);
+    return (int)count;
+}
+
+/* Why the device did not open. A permission denial is not a missing
+ * device: macOS (and Windows) refuse access to the microphone and the
+ * old "no capture device available" message sent people looking for
+ * hardware that was there all along. */
+static void report_device_init_failure(ma_result result) {
+    if (result == MA_ACCESS_DENIED) {
+#if defined(__APPLE__)
+        fprintf(stderr, "voica: microphone access denied: allow this app in System Settings > Privacy & Security > Microphone, then run it again\n");
+#elif defined(_WIN32)
+        fprintf(stderr, "voica: microphone access denied: allow apps to use the microphone in Settings > Privacy & security > Microphone, then run it again\n");
+#else
+        fprintf(stderr, "voica: microphone access denied: check this process's access to the audio device\n");
+#endif
+        return;
+    }
+    fprintf(stderr, "voica: no capture device available: %s\n", ma_result_description(result));
+}
 
 typedef struct {
     FILE *pFile;
@@ -268,8 +390,9 @@ int voica_bridge_stream_start(int seconds) {
     deviceConfig.dataCallback = on_stream_data;
     deviceConfig.pUserData = pSession;
 
-    if (ma_device_init(NULL, &deviceConfig, &pSession->device) != MA_SUCCESS) {
-        fprintf(stderr, "voica: no capture device available\n");
+    ma_result initResult = ma_device_init(NULL, &deviceConfig, &pSession->device);
+    if (initResult != MA_SUCCESS) {
+        report_device_init_failure(initResult);
         free(pSession->pRing);
         ma_mutex_uninit(&pSession->lock);
         free(pSession);
@@ -350,6 +473,11 @@ int voica_bridge_stream_read(void *buffer, int maxBytes) {
         }
         ma_mutex_unlock(&pSession->lock);
 
+        if (g_interrupted) {
+            fprintf(stderr, "voica: interrupted\n");
+            return stream_finish(pSession, -1);
+        }
+
         if (waitedMs >= pSession->timeoutMs) {
             ma_mutex_lock(&pSession->lock);
             pSession->failed = 1;
@@ -396,8 +524,9 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     deviceConfig.dataCallback = on_data;
     deviceConfig.pUserData = &writer;
 
-    if (ma_device_init(NULL, &deviceConfig, &device) != MA_SUCCESS) {
-        fprintf(stderr, "voica: no capture device available\n");
+    ma_result initResult = ma_device_init(NULL, &deviceConfig, &device);
+    if (initResult != MA_SUCCESS) {
+        report_device_init_failure(initResult);
         return 1;
     }
 
@@ -425,7 +554,7 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     }
     writer.targetFrames = (ma_uint64)seconds * sampleRate;
 
-    writer.pFile = fopen(outputPath, "wb");
+    writer.pFile = voica_host_fopen(outputPath, "wb");
     if (writer.pFile == NULL) {
         fprintf(stderr, "voica: cannot open output file: %s\n", outputPath);
         ma_device_uninit(&device);
@@ -437,7 +566,7 @@ int voica_bridge_record(const char *outputPath, int seconds) {
         fprintf(stderr, "voica: failed to start capture device\n");
         ma_device_uninit(&device);
         fclose(writer.pFile);
-        remove(outputPath);
+        voica_host_remove(outputPath);
         return 1;
     }
 
@@ -452,7 +581,7 @@ int voica_bridge_record(const char *outputPath, int seconds) {
      * trips, the file is short and the call reports failure (see below). */
     int waitedMs = 0;
     int timeoutMs = seconds * 3000 + 2000;
-    while (writer.framesWritten < writer.targetFrames && waitedMs < timeoutMs) {
+    while (writer.framesWritten < writer.targetFrames && waitedMs < timeoutMs && !g_interrupted) {
         sleep_ms(10);
         waitedMs += 10;
     }
@@ -461,6 +590,15 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     ma_device_uninit(&device);
     wav_patch_sizes(&writer);
     fclose(writer.pFile);
+
+    if (g_interrupted) {
+        /* Ctrl-C: the frames captured so far were written and the header
+         * was patched above, so the file plays. It is still a take that
+         * did not finish, so the exit status says failure. */
+        fprintf(stderr, "voica: interrupted: kept %.2f s of %d s in %s (the WAV is valid)\n",
+                (double)writer.framesWritten / (double)sampleRate, seconds, outputPath);
+        return 1;
+    }
 
     /* A take that ends before its budget is a failed take, not a short
      * success: the WAV is valid but shorter than the app (or the person

@@ -190,7 +190,7 @@ jobs:
           if [ "$rc" -eq 0 ]; then
             ${{ matrix.python }} ape/verify_wav.py voica-out.wav
           else
-            grep -Eq "no capture device|capture stopped short" ape-stderr.txt
+            grep -Eq "no capture device|microphone access denied|capture stopped short" ape-stderr.txt
             # No device must leave no WAV; a short take may leave a short one.
             if grep -q "no capture device" ape-stderr.txt; then
               test ! -f voica-out.wav
@@ -212,7 +212,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             $text = $out -join "`n"
-            if ($text -notmatch "no capture device|capture stopped short") {
+            if ($text -notmatch "no capture device|microphone access denied|capture stopped short") {
               Write-Error "unexpected audio failure"
               exit 1
             }
