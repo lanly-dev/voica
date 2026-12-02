@@ -97,7 +97,9 @@ the overrides win over the app's request:
 `--device` prints the capture devices this machine has, numbered from
 `[0]` and marking the system default, then exits; recordings always use
 that default. `--help` (`-h`) and `--version` (`-V`) answer without an
-app. On Windows a path is UTF-8 end to end: the host reads the real
+app. `--version` prints the release tag the binary was built from
+(`git describe`, without the leading `v`), so a new release needs no code
+change to report itself; a build with no git history says `unknown`. On Windows a path is UTF-8 end to end: the host reads the real
 Unicode command line and widens paths for the file APIs instead of
 handing UTF-8 to the ANSI-codepage `fopen()`, so a non-ASCII `--out` name
 works. Ctrl-C ends a take cleanly — capture stops, the WAV header is

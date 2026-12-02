@@ -47,8 +47,34 @@ include(${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake)
 
 add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 
+# --- version ---
+# --version must report the release tag the binary was actually built from,
+# so it cannot silently claim the old one after a release. git describe is
+# that tag; a caller can pin it with -DVOICA_VERSION, and a tree with no
+# git history says "unknown" rather than inventing a number.
+if(NOT DEFINED VOICA_VERSION)
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" describe --tags --always --dirty
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+      OUTPUT_VARIABLE VOICA_VERSION
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+      RESULT_VARIABLE VOICA_GIT_RESULT)
+    if(NOT VOICA_GIT_RESULT EQUAL 0)
+      set(VOICA_VERSION "unknown")
+    endif()
+  else()
+    set(VOICA_VERSION "unknown")
+  endif()
+  string(REGEX REPLACE "^v" "" VOICA_VERSION "${VOICA_VERSION}")
+endif()
+message(STATUS "voica version: ${VOICA_VERSION}")
+
 # --- Voica host ---
 add_executable(voica main.c bridge.c)
+target_compile_definitions(voica PRIVATE VOICA_VERSION="${VOICA_VERSION}")
 target_include_directories(voica PRIVATE ${WAMR_ROOT_DIR}/core/iwasm/include)
 target_link_libraries(voica vmlib)
 if(NOT WIN32)

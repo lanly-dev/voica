@@ -43,8 +43,13 @@
 #include "wasm_export.h"
 #include "bridge.h"
 
-/* Shown by --version. Bump with the release tag. */
-#define VOICA_VERSION "0.0.3"
+/* Shown by --version. The build passes the release tag it was made from
+ * (git describe, see host/CMakeLists.txt), so there is no constant here
+ * to bump and nothing that can drift from what shipped. A tree with no
+ * git history says so instead of claiming a version it cannot know. */
+#ifndef VOICA_VERSION
+#define VOICA_VERSION "unknown"
+#endif
 
 /* ---- native bridge functions (module "voica") ---- */
 

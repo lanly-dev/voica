@@ -42,7 +42,12 @@ jobs:
             os: macos-latest
             artifact: voica-darwin-universal
     steps:
+      # The version `--version` reports comes from `git describe` at
+      # configure time, and a default shallow checkout has no tags to
+      # describe: fetch the history that carries them.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Fetch WAMR (pinned)
         shell: bash
