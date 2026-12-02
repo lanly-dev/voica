@@ -90,8 +90,19 @@ jobs:
           # error (exit 2), reached before WAMR loads or audio opens.
           & .\voica-win32-x64.exe 2>$null
           if ($LASTEXITCODE -ne 2) { Write-Error "voica-win32-x64 exited $LASTEXITCODE, expected the usage exit 2"; exit 1 }
-          # The pwsh wrapper exits with $LASTEXITCODE; don't hand it the 2 it
-          # just expected.
+          # --version must name what this build carries: the pinned release
+          # tag when a caller passed one, otherwise the git describe the
+          # configure step used. Here the binary runs natively, so this is
+          # the output check the release job can only do by reading bytes.
+          $want = "${{ inputs.version }}"
+          if ([string]::IsNullOrEmpty($want)) { $want = (git describe --tags --always --dirty) }
+          $want = $want -replace '^v', ''
+          $got = & .\voica-win32-x64.exe --version
+          Write-Host "voica-win32-x64.exe --version: $got"
+          if ($LASTEXITCODE -ne 0) { Write-Error "--version exited $LASTEXITCODE"; exit 1 }
+          if ("$got" -ne "voica $want") { Write-Error "version '$got' does not match 'voica $want'"; exit 1 }
+          # The pwsh wrapper exits with $LASTEXITCODE; don't hand it the 0 it
+          # carries now.
           exit 0
 
       - name: Build host (macOS, both archs + lipo universal)
@@ -108,6 +119,21 @@ jobs:
           rc=0
           ./voica-darwin-universal || rc=$?
           test "$rc" -eq 2
+          # --version must name what this build carries: the pinned release
+          # tag when a caller passed one, otherwise the git describe the
+          # configure step used. Here the binary runs natively, so this is
+          # the output check the release job can only do by reading bytes.
+          want="${{ inputs.version }}"
+          if [ -z "$want" ]; then
+            want=$(git describe --tags --always --dirty)
+          fi
+          want="${want#v}"
+          got=$(./voica-darwin-universal --version)
+          echo "voica-darwin-universal --version: $got"
+          if [ "$got" != "voica $want" ]; then
+            echo "version '$got' does not match 'voica $want'" >&2
+            exit 1
+          fi
 
       # A host that produced no file must fail here, not become a Release
       # missing one platform (or an APE missing a payload).
