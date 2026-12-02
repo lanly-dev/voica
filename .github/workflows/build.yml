@@ -9,6 +9,14 @@ name: Build
 
 on:
   workflow_call:
+    inputs:
+      # The release workflow pins the tag it publishes: a manual dispatch
+      # builds before that tag exists on the commit, so git describe would
+      # report the previous one. Every other caller passes nothing and the
+      # host derives its version from git describe.
+      version:
+        required: false
+        type: string
 
 # Least privilege: this build only reads the repo. release.yml's write token
 # stays in its own release job.
@@ -59,7 +67,7 @@ jobs:
       - name: Build host (Linux)
         if: runner.os == 'Linux'
         run: |
-          cmake -S host -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S host -B build -DCMAKE_BUILD_TYPE=Release "-DVOICA_VERSION=${{ inputs.version }}"
           cmake --build build -j
           strip -o voica-linux-x64 build/voica
           # The stripped file users download must start on the runner that set
@@ -73,7 +81,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cmake -S host -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S host -B build -DCMAKE_BUILD_TYPE=Release "-DVOICA_VERSION=${{ inputs.version }}"
           cmake --build build --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = if (Test-Path build/Release/voica.exe) { "build/Release/voica.exe" } else { "build/voica.exe" }
@@ -89,9 +97,9 @@ jobs:
       - name: Build host (macOS, both archs + lipo universal)
         if: runner.os == 'macOS'
         run: |
-          cmake -S host -B build-arm64 -DCMAKE_BUILD_TYPE=Release
+          cmake -S host -B build-arm64 -DCMAKE_BUILD_TYPE=Release "-DVOICA_VERSION=${{ inputs.version }}"
           cmake --build build-arm64 -j
-          cmake -S host -B build-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DWAMR_BUILD_TARGET=X86_64
+          cmake -S host -B build-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DWAMR_BUILD_TARGET=X86_64 "-DVOICA_VERSION=${{ inputs.version }}"
           cmake --build build-x64 -j
           lipo -create -output voica-darwin-universal build-arm64/voica build-x64/voica
           strip voica-darwin-universal

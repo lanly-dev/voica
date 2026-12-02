@@ -44,11 +44,12 @@
 #include "bridge.h"
 
 /* Shown by --version. The build passes the release tag it was made from
- * (git describe, see host/CMakeLists.txt), so there is no constant here
- * to bump and nothing that can drift from what shipped. A tree with no
- * git history says so instead of claiming a version it cannot know. */
+ * (host/CMakeLists.txt: the published tag, or git describe, or
+ * "unknown"), so there is no constant here to bump and nothing that can
+ * drift from what shipped. Building this file by hand is not a supported
+ * build, and it says so rather than inventing a version. */
 #ifndef VOICA_VERSION
-#define VOICA_VERSION "unknown"
+#error "VOICA_VERSION is set by host/CMakeLists.txt; build through CMake"
 #endif
 
 /* ---- native bridge functions (module "voica") ---- */

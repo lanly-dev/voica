@@ -53,9 +53,11 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
   — bump them all together.
 - No absolute local paths in anything committed — repo-relative only.
 - `--version` is the release tag, read with `git describe` when the host
-  is configured (`host/CMakeLists.txt`) — the `v` is stripped and
-  `-DVOICA_VERSION` can pin it. There is no version constant to bump, and
-  a build without git history says `unknown`.
+  is configured (`host/CMakeLists.txt`); the `v` is stripped, and
+  `-DVOICA_VERSION` pins it — the release workflow passes the tag it
+  publishes, since a manual dispatch builds before that tag exists.
+  There is no version constant to bump, and a build without git history
+  says `unknown`.
 - Commit messages carry no AI attribution: no `Generated with` line, no
   `Co-Authored-By` trailer. Pushed history is permanent, and stripping a
   footer later means rewriting every commit that carries it.
