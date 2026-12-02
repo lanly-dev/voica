@@ -15,6 +15,10 @@ name: APE test
 # device: with the bridge's null backend disabled, those legs require a
 # loud failure rather than a silent WAV (a real device takes the success
 # path; a no-device failure leaves no file).
+# The CLI surface is checked on every leg: --help and --version answer
+# without an app, --device lists the machine's devices (or reports none)
+# and refuses a value, and on Linux a SIGINT'd take still leaves a WAV
+# whose header was patched.
 # The APE comes from build.yml, the same build definition the Release
 # publishes from, so both routes exercise one packer.
 # Trigger: manual dispatch, or a push to main touching the APE files
@@ -92,6 +96,15 @@ jobs:
         with:
           name: streamer.wasm
 
+      # The interrupt check runs the host itself: the APE launcher waits
+      # on the host, so a signal sent to the launcher never reaches the
+      # recording process.
+      - name: Get the recording app (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v4
+        with:
+          name: recorder.wasm
+
       # Before Pulse exists, the shipped APE must take the no-device
       # path: nonzero exit, no WAV, and a clear message. This proves
       # the null backend is really gone on Linux too.
@@ -134,6 +147,85 @@ jobs:
         if: runner.os == 'Linux'
         run: ${{ matrix.python }} ape/make_tone.py tone.wav 30
 
+      # The informational flags are the first thing a person types: they
+      # must answer without an app, and --device must either list the
+      # devices or say there are none, never crash or pretend success.
+      - name: Test the CLI surface (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          chmod +x voica-all.com
+
+          rc=0
+          ./voica-all.com --help >cli-help.txt 2>&1 || rc=$?
+          echo "--help exited $rc"
+          test "$rc" -eq 0
+          grep -q "usage: voica" cli-help.txt
+
+          rc=0
+          ./voica-all.com --version >cli-version.txt 2>&1 || rc=$?
+          echo "--version exited $rc"
+          test "$rc" -eq 0
+          grep -Eq "^voica [0-9]+\.[0-9]+\.[0-9]+$" cli-version.txt
+
+          rc=0
+          ./voica-all.com --device >cli-device.txt 2>&1 || rc=$?
+          echo "--device exited $rc"
+          cat cli-device.txt
+          if grep -q "capture devices:" cli-device.txt; then
+            test "$rc" -eq 0
+          else
+            grep -q "no capture devices found" cli-device.txt
+            test "$rc" -eq 1
+          fi
+
+          # A value is a usage error, not a silent no-op: --device lists,
+          # and recordings use the system default.
+          rc=0
+          ./voica-all.com --device 1 >cli-device1.txt 2>&1 || rc=$?
+          echo "--device 1 exited $rc"
+          cat cli-device1.txt
+          test "$rc" -eq 2
+          grep -q "takes no value" cli-device1.txt
+
+      - name: Test the CLI surface (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item voica-all.com voica-all.exe -ErrorAction SilentlyContinue
+
+          $help = (& .\voica-all.exe --help 2>&1) -join "`n"
+          $code = $LASTEXITCODE
+          Write-Host "--help exited $code"
+          if ($code -ne 0) { Write-Error "--help did not exit 0"; exit 1 }
+          if ($help -notmatch "usage: voica") { Write-Error "--help printed no usage"; exit 1 }
+
+          $version = (& .\voica-all.exe --version 2>&1) -join "`n"
+          $code = $LASTEXITCODE
+          Write-Host "--version exited $code"
+          if ($code -ne 0) { Write-Error "--version did not exit 0"; exit 1 }
+          if ($version -notmatch "voica \d+\.\d+\.\d+") { Write-Error "--version printed no version"; exit 1 }
+
+          $devices = (& .\voica-all.exe --device 2>&1) -join "`n"
+          $code = $LASTEXITCODE
+          Write-Host "--device exited $code"
+          Write-Host $devices
+          if ($devices -match "capture devices:") {
+            if ($code -ne 0) { Write-Error "--device listed devices but exited $code"; exit 1 }
+          } else {
+            if ($devices -notmatch "no capture devices found") { Write-Error "--device neither listed nor reported none"; exit 1 }
+            if ($code -eq 0) { Write-Error "--device reported no devices but exited 0"; exit 1 }
+          }
+
+          $bad = (& .\voica-all.exe --device 1 2>&1) -join "`n"
+          $code = $LASTEXITCODE
+          Write-Host "--device 1 exit code at caller: $code"
+          # Cosmopolitan's Windows exit layer encodes the code (2 arrives as
+          # 33280), so only "nonzero and explains itself" travels here.
+          if ($code -eq 0) { Write-Error "--device 1 was accepted"; exit 1 }
+          if ($bad -notmatch "takes no value") { Write-Error "--device 1 gave no reason"; exit 1 }
+
+          exit 0
+
       - name: Record from the virtual microphone (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -173,6 +265,44 @@ jobs:
           echo "streamer exited $rc"
           ${{ matrix.python }} ape/verify_stream.py stream.log 2
           test "$rc" -eq 0
+
+      # Ctrl-C is how a person ends a take they did not mean to start. The
+      # header must be patched before the process leaves, so the file is
+      # playable and its size is honest — not a header claiming zero bytes.
+      - name: Interrupt a long take (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x voica-linux-x64
+          rm -f interrupt.wav
+          ./voica-linux-x64 recorder.wasm 30 --out interrupt.wav &
+          take=$!
+
+          # Signal only once real audio has landed: the bare header is 44
+          # bytes, and interrupting device setup would test nothing.
+          started=0
+          for _ in $(seq 1 50); do
+            if [ -f interrupt.wav ] && [ "$(stat -c %s interrupt.wav)" -gt 44 ]; then
+              started=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$started" -ne 1 ]; then
+            kill -INT "$take" 2>/dev/null || true
+            echo "the take never started writing audio" >&2
+            exit 1
+          fi
+
+          sleep 1
+          kill -INT "$take"
+          rc=0
+          wait "$take" || rc=$?
+          echo "interrupted take exited $rc"
+          test "$rc" -eq 1
+
+          # Shorter than the 30 s asked for, and still a WAV that parses:
+          # the header was patched at the interrupt, not left at zero.
+          ${{ matrix.python }} ape/verify_wav.py interrupt.wav 0.5 5
 
       # Hosted Windows/macOS runners have no microphone. The contract is:
       # either a capture device exists and produces a valid WAV, or the
