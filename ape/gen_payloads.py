@@ -7,6 +7,7 @@ PAYLOADS = [
     ("payload_win32", "voica-win32-x64.exe"),
     ("payload_darwin", "voica-darwin-universal"),
     ("payload_recorder_wasm", "recorder.wasm"),
+    ("payload_streamer_wasm", "streamer.wasm"),
 ]
 
 root = pathlib.Path(__file__).parent

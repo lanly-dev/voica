@@ -1,7 +1,7 @@
 name: APE test
 
 # Build voica-all.com — the single Actually Portable Executable that
-# carries all three hosts + recorder.wasm inside it — then RUN that one
+# carries all three hosts + both demos inside it — then RUN that one
 # file on Linux, Windows, and macOS runners and check the WAV it makes.
 # The Linux runner gets a PulseAudio null sink and a 440 Hz tone, so its
 # check proves real samples reached the file, not just a valid header.
@@ -160,6 +160,10 @@ jobs:
           echo "--help exited $rc"
           test "$rc" -eq 0
           grep -q "usage: voica" cli-help.txt
+          # The launcher answers --help itself: the host's text cannot
+          # mention the demo modes or a caller's .wasm.
+          grep -q "stream" cli-help.txt
+          grep -q "app.wasm" cli-help.txt
 
           rc=0
           ./voica-all.com --version >cli-version.txt 2>&1 || rc=$?
@@ -273,6 +277,36 @@ jobs:
           cat stream.err
           echo "streamer exited $rc"
           ${{ matrix.python }} ape/verify_stream.py stream.log 2
+          test "$rc" -eq 0
+
+      # The APE carries both demos, so `stream` has to select
+      # streamer.wasm and hand the options through instead of running the
+      # recorder that is its default. Same tone, same chunk checks.
+      - name: Stream through the APE (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x voica-all.com
+          paplay --device=voica tone.wav >/dev/null 2>&1 &
+          tone_pid=$!
+          trap 'kill "$tone_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          rc=0
+          ./voica-all.com stream --seconds 2 >stream-ape.log 2>stream-ape.err || rc=$?
+          cat stream-ape.log
+          cat stream-ape.err
+          echo "voica-all.com stream exited $rc"
+          ${{ matrix.python }} ape/verify_stream.py stream-ape.log 2
+          test "$rc" -eq 0
+
+          # A .wasm path is the portable-host form: the same file runs the
+          # app it is handed instead of its embedded recorder, so this leg
+          # must show streamer.wasm's chunk log, not a WAV.
+          rc=0
+          ./voica-all.com streamer.wasm --seconds 2 >stream-app.log 2>stream-app.err || rc=$?
+          cat stream-app.log
+          cat stream-app.err
+          echo "voica-all.com streamer.wasm exited $rc"
+          ${{ matrix.python }} ape/verify_stream.py stream-app.log 2
           test "$rc" -eq 0
 
       # Ctrl-C is how a person ends a take they did not mean to start. The

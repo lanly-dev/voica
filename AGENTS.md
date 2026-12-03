@@ -14,8 +14,10 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
   `record_read`, reports each chunk's level and rough pitch, then cancels
   a second take mid-stream.
 - `ape/` — the one-file route (Actually Portable Executable):
-  `launcher.c` embeds the three hosts + `recorder.wasm`, then extracts and
-  runs the matching host; `gen_payloads.py` turns the binaries in
+  `launcher.c` embeds the three hosts + both demo apps, then extracts and
+  runs the matching host on the demo the first word names (`stream`;
+  `record` is optional) or on the `.wasm` path it is given;
+  `gen_payloads.py` turns the binaries in
   `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
   format/duration, `verify_stream.py` a streaming run's chunk log.
   Generated payloads, `cosmocc`, and `voica-all.com` are gitignored.

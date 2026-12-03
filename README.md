@@ -23,8 +23,8 @@ the piece WASI never standardized — which is why this runtime exists.
   `record_read`, reports each chunk's level and rough pitch, then cancels
   a second take mid-stream.
 - `ape/` — the one-file route (Actually Portable Executable):
-  `launcher.c` embeds the three hosts and `recorder.wasm`, then extracts
-  and runs the matching host; `gen_payloads.py` turns the binaries in
+  `launcher.c` embeds the three hosts and both demos, then extracts the
+  matching host and the demo the first word names; `gen_payloads.py` turns the binaries in
   `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
   format and duration, `verify_stream.py` a streaming run's chunk log.
 - `third_party/` — WAMR source, fetched by the build at a pinned tag
@@ -116,7 +116,8 @@ than reinterpreted.
 
 The same options work on the one-file APE build (`voica-all.com`,
 see the APE test workflow), which passes its arguments through to
-the host it extracts.
+the host it extracts; `stream` as the first word runs the streaming
+demo instead of the recorder.
 
 A take that ends before its frame budget is a failure, not a short
 success: the WAV stays valid (just shorter), the bridge logs the
@@ -140,7 +141,7 @@ pipeline built and ran:
 | `voica-darwin-universal` | macOS host for Apple silicon and Intel (arm64 and x64 lipo-merged). | You run `.wasm` apps on macOS. |
 | `recorder.wasm` | The demo from `app/recorder.c`: records 3 seconds to `voica-out.wav`. | You want to check a host end to end, or a starting point for your own app. |
 | `streamer.wasm` | The streaming demo: per-chunk level and pitch, then a cancelled take. | You want to watch the `record_read` loop run. |
-| `voica-all.com` | The APE: the three hosts and `recorder.wasm` in one file. | You want to record with nothing to install. |
+| `voica-all.com` | The APE: the three hosts, both demos, and any `.wasm` you point it at, in one file. | You want a portable runtime, or to record or stream with nothing to install. |
 
 The hosts are the same runtime, so one `.wasm` runs on all of them. Take
 the host for the machine and give it your app:
@@ -151,19 +152,25 @@ voica-win32-x64.exe recorder.wasm 5        # Windows
 ./voica-darwin-universal recorder.wasm 5   # macOS
 ```
 
-`voica-all.com` is the shortcut for "just let me record": it already
-carries `recorder.wasm`, so its arguments are the recording options, not
-an app path. The first run extracts the host and app to `~/.voica-all`,
-overwriting whatever was there, so a newer download is never stale:
+`voica-all.com` is the shortcut for "just let me record": it carries the
+demo apps, and its arguments are recording options unless the first one
+is a `.wasm` path. The first word picks what runs — `stream` selects the
+streaming demo, `record` is accepted but optional, so `voica-all.com 5`
+records as it always has, and a `.wasm` path runs your own app. The first
+run extracts the host and the chosen demo to `~/.voica-all`, overwriting
+whatever was there, so a newer download is never stale:
 
 ```sh
 chmod +x voica-all.com                    # once, on macOS and Linux
-./voica-all.com 5 --out take5.wav
+./voica-all.com 5 --out take5.wav         # record 5 seconds
+./voica-all.com stream --seconds 2        # per-chunk stats, then a cancel
+./voica-all.com my-app.wasm 5             # your app, on the portable host
 ```
 
 Every file answers `--version` with the tag it was built from, which is
 how two downloads are told apart; `--help` lists the options and exit
-statuses without an app:
+statuses without an app, and on `voica-all.com` the demo modes and the
+app-path form too:
 
 ```sh
 ./voica-linux-x64 --version   # e.g. voica 0.0.3
