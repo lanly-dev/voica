@@ -16,8 +16,9 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
 - `ape/` — the one-file route (Actually Portable Executable):
   `launcher.c` embeds the three hosts + both demo apps, then extracts and
   runs the matching host on the demo the first word names (`stream`;
-  `record` is optional) or on the `.wasm` path it is given;
-  `gen_payloads.py` turns the binaries in
+  `record` is optional) or on the `.wasm` path it is given. It answers
+  `--help` itself, and its option block repeats `host/main.c` — keep them
+  in step; `gen_payloads.py` turns the binaries in
   `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
   format/duration, `verify_stream.py` a streaming run's chunk log.
   Generated payloads, `cosmocc`, and `voica-all.com` are gitignored.
@@ -34,13 +35,14 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
 - `.github/workflows/ape-test.yml` — calls `build.yml` and runs the
   `voica-all.com` it packed on Linux, Windows and macOS runners. Linux
   proves the positive path with a PulseAudio null sink and a 440 Hz tone,
-  requiring a non-silent WAV at that frequency and, through
-  `streamer.wasm`, chunked 440 Hz stream data plus a clean cancel; before
-  Pulse starts, and
-  on the no-device Windows/macOS runners, a machine without a capture
-  device must fail loudly (no WAV) instead of writing a silent take. It
-  also checks the CLI's exit codes; a short take may still leave a
-  shorter WAV.
+  requiring a non-silent WAV at that frequency and chunked 440 Hz stream
+  data plus a clean cancel from the host, the APE's embedded `stream`
+  demo, and a caller-supplied `streamer.wasm` (which also proves the
+  app-path form). Before Pulse starts, and on the no-device Windows/macOS
+  runners, a machine without a capture device must fail loudly (no WAV)
+  instead of writing a silent take. It also checks the CLI's exit codes
+  and that the APE's `--help` option lines match the host's; a short take
+  may still leave a shorter WAV.
 
 ## Rules
 

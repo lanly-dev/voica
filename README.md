@@ -24,7 +24,8 @@ the piece WASI never standardized — which is why this runtime exists.
   a second take mid-stream.
 - `ape/` — the one-file route (Actually Portable Executable):
   `launcher.c` embeds the three hosts and both demos, then extracts the
-  matching host and the demo the first word names; `gen_payloads.py` turns the binaries in
+  matching host and runs the demo the first word names — or the `.wasm`
+  path it is given; `gen_payloads.py` turns the binaries in
   `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
   format and duration, `verify_stream.py` a streaming run's chunk log.
 - `third_party/` — WAMR source, fetched by the build at a pinned tag
@@ -95,8 +96,9 @@ the overrides win over the app's request:
 ```
 
 The host prints the take it resolved before the device opens —
-`voica: recording 5 seconds to take5.wav` — so the default, or the
-override, is visible up front instead of only in the file afterwards.
+`voica: recording 5 seconds to take5.wav`, or `voica: streaming 2
+seconds` for the stream imports — so the default, or the override, is
+visible up front instead of only in the file afterwards.
 
 `--device` prints the capture devices this machine has, numbered from
 `[0]` and marking the system default, then exits; recordings always use
@@ -121,7 +123,8 @@ than reinterpreted.
 The same options work on the one-file APE build (`voica-all.com`,
 see the APE test workflow), which passes its arguments through to
 the host it extracts; `stream` as the first word runs the streaming
-demo instead of the recorder.
+demo instead of the recorder, and a `.wasm` path runs your own app
+instead of either.
 
 A take that ends before its frame budget is a failure, not a short
 success: the WAV stays valid (just shorter), the bridge logs the
@@ -161,8 +164,9 @@ demo apps, and its arguments are recording options unless the first one
 is a `.wasm` path. The first word picks what runs — `stream` selects the
 streaming demo, `record` is accepted but optional, so `voica-all.com 5`
 records as it always has, and a `.wasm` path runs your own app. The first
-run extracts the host and the chosen demo to `~/.voica-all`, overwriting
-whatever was there, so a newer download is never stale:
+run extracts the host — and the chosen demo, when there is one — to
+`~/.voica-all`, overwriting whatever was there, so a newer download is
+never stale:
 
 ```sh
 chmod +x voica-all.com                    # once, on macOS and Linux
