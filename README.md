@@ -94,6 +94,10 @@ the overrides win over the app's request:
 ./voica recorder.wasm --seconds 5 --out take5.wav
 ```
 
+The host prints the take it resolved before the device opens —
+`voica: recording 5 seconds to take5.wav` — so the default, or the
+override, is visible up front instead of only in the file afterwards.
+
 `--device` prints the capture devices this machine has, numbered from
 `[0]` and marking the system default, then exits; recordings always use
 that default. `--help` (`-h`) and `--version` (`-V`) answer without an

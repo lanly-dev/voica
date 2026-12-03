@@ -364,6 +364,11 @@ int voica_bridge_stream_start(int seconds) {
     if (seconds < 1) seconds = 1;
     if (seconds > VOICA_MAX_SECONDS) seconds = VOICA_MAX_SECONDS;
 
+    /* Same reason as voica_bridge_record: the app's request is not
+     * necessarily the take, and the stream has no file to show it. */
+    printf("voica: streaming %d second%s\n", seconds, seconds == 1 ? "" : "s");
+    fflush(stdout);
+
     stream_session *pSession = (stream_session *)calloc(1, sizeof(*pSession));
     if (pSession == NULL) {
         fprintf(stderr, "voica: out of memory starting capture stream\n");
@@ -512,6 +517,14 @@ int voica_bridge_record(const char *outputPath, int seconds) {
     if (g_seconds_override > 0) seconds = g_seconds_override;
     if (seconds < 1) seconds = 1;
     if (seconds > VOICA_MAX_SECONDS) seconds = VOICA_MAX_SECONDS;
+
+    /* The app cannot see the overrides, so say what this take resolved to:
+     * this is the only line naming the file and duration the caller will
+     * get when --seconds or --out is in play. Printed before the device is
+     * opened, so a machine with no microphone still says what it tried. */
+    printf("voica: recording %d second%s to %s\n", seconds,
+           seconds == 1 ? "" : "s", outputPath);
+    fflush(stdout);
 
     wav_writer writer;
     memset(&writer, 0, sizeof(writer));
