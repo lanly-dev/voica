@@ -164,6 +164,15 @@ jobs:
           # mention the demo modes or a caller's .wasm.
           grep -q "stream" cli-help.txt
           grep -q "app.wasm" cli-help.txt
+          # The APE answers --help itself, so its option block is a copy of
+          # the host's: compare the two, or a flag the host grows will be
+          # missing from the file most people run.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            chmod +x voica-linux-x64
+            grep '^  .*--' cli-help.txt > cli-help-ape.txt
+            ./voica-linux-x64 --help | grep '^  .*--' > cli-help-host.txt
+            diff -u cli-help-host.txt cli-help-ape.txt
+          fi
 
           rc=0
           ./voica-all.com --version >cli-version.txt 2>&1 || rc=$?

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -41,34 +42,31 @@ static int write_file(const char *path, const unsigned char *data,
  * case-insensitively, since Windows paths are. */
 static int is_wasm_path(const char *path) {
   size_t n = strlen(path);
-  if (n < 5) return 0;
-  const char *ext = path + n - 5;
-  if (ext[0] != '.') return 0;
-  for (int i = 1; i < 5; i++) {
-    char c = ext[i];
-    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-    if (c != "wasm"[i - 1]) return 0;
-  }
-  return 1;
+  return n >= 5 && strcasecmp(path + n - 5, ".wasm") == 0;
 }
 
 /* The host's own help only knows `voica <app.wasm> [options]`; this file
  * also picks a demo, so it answers --help itself rather than forwarding a
- * text that never mentions `stream`, `record`, or a caller's .wasm. */
+ * text that never mentions `stream`, `record`, or a caller's .wasm. The
+ * option block is the host's (host/main.c) word for word — keep them in
+ * step, because a flag this file hides is a flag nobody can find. */
 static void print_usage(void) {
   printf(
       "usage: voica-all [record] [seconds] [--out <path>]   recorder demo (default)\n"
       "       voica-all stream [seconds]                    streaming demo\n"
-      "       voica-all <app.wasm> [options]                your app on this host\n"
-      "       voica-all --version | --device                host information\n"
+      "       voica-all <app.wasm> [options]                your own app\n"
+      "       voica-all --help | --version | --device       information, no app\n"
       "\n"
-      "  <seconds>, --seconds <n>  how long to record (overrides the app's request)\n"
+      "options:\n"
+      "  <seconds>, --seconds <n>  record n seconds, 1-3600 (overrides the app)\n"
       "  --out <path>              write the WAV here instead of the app's path\n"
       "  --device                  list the capture devices this machine has\n"
-      "  --version, -V             print the version and exit\n"
+      "  -h, --help                show this help and exit\n"
+      "  -V, --version             show the version and exit\n"
       "\n"
-      "A .wasm path runs your own app; the demos are only defaults.\n"
-      "exit status: 0 ok; 1 the app or its take failed (Ctrl-C ends a take); 2 usage error\n");
+      "The demos are defaults: a .wasm path runs your own app instead.\n"
+      "exit status: 0 the app ran and its last take succeeded; 1 it failed,\n"
+      "             the take did not, or Ctrl-C ended it; 2 usage error\n");
   fflush(stdout);
 }
 
@@ -110,19 +108,20 @@ int main(int argc, char **argv) {
   }
 
   /* --- pick the app --- */
+  const char *first = argc > 1 ? argv[1] : NULL;
   const unsigned char *app_data = payload_recorder_wasm;
   unsigned int app_len = payload_recorder_wasm_len;
   const char *app_name = "recorder.wasm";
   const char *external_app = NULL;
   int first_option = 1;
-  if (argc > 1 && is_wasm_path(argv[1])) {
+  if (first != NULL && is_wasm_path(first)) {
     /* Their app, not ours: nothing to extract, and the path reaches the
      * host as-is (relative to the caller's cwd, which it inherits). */
-    external_app = argv[1];
+    external_app = first;
     first_option = 2;
-  } else if (argc > 1 && strcmp(argv[1], "record") == 0) {
+  } else if (first != NULL && strcmp(first, "record") == 0) {
     first_option = 2;
-  } else if (argc > 1 && strcmp(argv[1], "stream") == 0) {
+  } else if (first != NULL && strcmp(first, "stream") == 0) {
     app_data = payload_streamer_wasm;
     app_len = payload_streamer_wasm_len;
     app_name = "streamer.wasm";
@@ -171,8 +170,8 @@ int main(int argc, char **argv) {
  * all, the OS reason is printed and the exit is 127. */
 static int run_host(const char *host_path, const char *wasm_path,
                     int first_option, int argc, char **argv) {
+  /* first_option is 1 or 2, and 2 only when argc > 1 (see main). */
   int count = argc - first_option;
-  if (count < 0) count = 0;
   char **child_argv = malloc(sizeof(char *) * ((size_t)count + 3));
   if (!child_argv) return 127;
   child_argv[0] = (char *)host_path;
