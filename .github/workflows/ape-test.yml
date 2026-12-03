@@ -169,8 +169,11 @@ jobs:
           # missing from the file most people run.
           if [ "$RUNNER_OS" = "Linux" ]; then
             chmod +x voica-linux-x64
-            grep '^  .*--' cli-help.txt > cli-help-ape.txt
-            ./voica-linux-x64 --help | grep '^  .*--' > cli-help-host.txt
+            # Only the option lines: the usage header differs by design
+            # (this file has modes, the host has an app argument), and it
+            # also contains --help, so a looser pattern matches it too.
+            grep -E '^  [<-]' cli-help.txt > cli-help-ape.txt
+            ./voica-linux-x64 --help | grep -E '^  [<-]' > cli-help-host.txt
             diff -u cli-help-host.txt cli-help-ape.txt
           fi
 
