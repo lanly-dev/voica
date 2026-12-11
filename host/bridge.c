@@ -29,6 +29,15 @@
  * WAV. Without it, ma_device_init() fails and the bridge reports the
  * missing device instead of writing a silent take. */
 #define MA_NO_NULL
+/* WASAPI is the only Windows backend this host documents: miniaudio's
+ * dispatch table would otherwise keep DirectSound and WinMM in the binary,
+ * which cost 44 KB and are not part of the contract. Linux keeps all of
+ * its backends (JACK, sndio, audio(4) included) because trimming it saves
+ * only 4 KB; macOS has no other backend to remove. */
+#if defined(_WIN32)
+#define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
+#define MA_ENABLE_WASAPI
+#endif
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 

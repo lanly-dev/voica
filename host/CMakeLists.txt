@@ -7,6 +7,29 @@ endif()
 
 set(CMAKE_C_STANDARD 99)
 
+# Release builds are size-first: -Os, one section per function and data,
+# gc-sections (dead_strip on Apple), no unwind tables and LTO cut the
+# stripped Linux host from 574 KB to 189 KB (gcc 13). The Windows-only
+# WASAPI trim in bridge.c takes voica.exe from 359 KB to 314 KB (MSVC
+# 14.41); MSVC's own size options were measured and did not help.
+# The options are scoped to the Release configuration so a Debug build on
+# a multi-config generator (Xcode) keeps its debug info and backtraces.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+  string(REPLACE "-O3" "-Os" CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}")
+  add_compile_options(
+    "$<$<CONFIG:Release>:-ffunction-sections>"
+    "$<$<CONFIG:Release>:-fdata-sections>"
+    "$<$<CONFIG:Release>:-fno-asynchronous-unwind-tables>"
+    "$<$<CONFIG:Release>:-fno-unwind-tables>"
+    "$<$<CONFIG:Release>:-flto>")
+  add_link_options("$<$<CONFIG:Release>:-flto>")
+  if(APPLE)
+    add_link_options("$<$<CONFIG:Release>:-Wl,-dead_strip>")
+  else()
+    add_link_options("$<$<CONFIG:Release>:-Wl,--gc-sections>")
+  endif()
+endif()
+
 # --- WAMR (the runtime core) ---
 set(WAMR_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/wasm-micro-runtime)
 
