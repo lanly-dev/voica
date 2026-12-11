@@ -14,13 +14,20 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
   `record_read`, reports each chunk's level and rough pitch, then cancels
   a second take mid-stream.
 - `ape/` — the one-file route (Actually Portable Executable):
-  `launcher.c` embeds the three hosts + both demo apps, then extracts and
-  runs the matching host on the demo the first word names (`stream`;
-  `record` is optional) or on the `.wasm` path it is given. It answers
-  `--help` itself, and its option block repeats `host/main.c` — keep them
-  in step; `gen_payloads.py` turns the binaries in
-  `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
-  format/duration, `verify_stream.py` a streaming run's chunk log.
+  `launcher.c` extracts the matching host (and the chosen demo) from the
+  ZIP appended to the file, then runs it on the demo the first word names
+  (`stream`; `record` is optional) or on the `.wasm` path it is given. It
+  answers
+  `--help` and `--version` itself — the version is baked in by
+  `gen_version.py` from the packed host's own answer — so neither needs
+  an extraction or a writable cache dir; its option block repeats
+  `host/main.c` — keep them in step; `gen_version.py` writes the version
+  header the launcher prints, and the build appends the binaries in
+  `ape/payloads/` to the compiled APE as a ZIP, using Cosmopolitan's own
+  `zip` (stock zip writes offsets `/zip` cannot read); the launcher copies
+  a payload out of `/zip/<name>` on first use; `verify_wav.py` checks a
+  recording's format/duration, `verify_stream.py` a streaming run's chunk
+  log.
   Generated payloads, `cosmocc`, and `voica-all.com` are gitignored.
 - `build.sh` / `build.bat` — fetch the pinned WAMR into `third_party/`,
   build host + the demo apps into `dist/`.
@@ -37,7 +44,7 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
   proves the positive path with a PulseAudio null sink and a 440 Hz tone,
   requiring a non-silent WAV at that frequency and chunked 440 Hz stream
   data plus a clean cancel from the host, the APE's embedded `stream`
-  demo, and a caller-supplied `streamer.wasm` (which also proves the
+  demo, and a caller-supplied `streamer.wasm` (which exercises the
   app-path form). Before Pulse starts, and on the no-device Windows/macOS
   runners, a machine without a capture device must fail loudly (no WAV)
   instead of writing a silent take. It also checks the CLI's exit codes
@@ -61,7 +68,9 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
   `-DVOICA_VERSION` pins it — the release workflow passes the tag it
   publishes, since a manual dispatch builds before that tag exists.
   There is no version constant to bump, and a build without git history
-  says `unknown`.
+  says `unknown`. The APE answers `--version` from the same answer, read
+  from the packed Linux host and baked into `payload_version.h` at pack
+  time, so it never extracts a host just to print the version.
 - Commit messages carry no AI attribution: no `Generated with` line, no
   `Co-Authored-By` trailer. Pushed history is permanent, and stripping a
   footer later means rewriting every commit that carries it.

@@ -6,7 +6,8 @@ lab/*.exe
 lab/*.wasm
 *.wav
 ape/payloads/
-ape/payloads.h
+ape/payload_version.h
+ape/cosmo-zip
 ape/cosmocc/
 ape/cosmocc.zip
 ape/voica-all.com

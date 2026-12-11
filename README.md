@@ -23,10 +23,11 @@ the piece WASI never standardized — which is why this runtime exists.
   `record_read`, reports each chunk's level and rough pitch, then cancels
   a second take mid-stream.
 - `ape/` — the one-file route (Actually Portable Executable):
-  `launcher.c` embeds the three hosts and both demos, then extracts the
-  matching host and runs the demo the first word names — or the `.wasm`
-  path it is given; `gen_payloads.py` turns the binaries in
-  `ape/payloads/` into `payloads.h`; `verify_wav.py` checks a recording's
+  `launcher.c` extracts the matching host and chosen demo from the ZIP
+  appended to the file, and runs the demo the first word names — or the
+  `.wasm` path it is given; the build appends the binaries in `ape/payloads/` to
+  the executable as a ZIP, and `gen_version.py` bakes in the version the
+  host reports; `verify_wav.py` checks a recording's
   format and duration, `verify_stream.py` a streaming run's chunk log.
 - `third_party/` — WAMR source, fetched by the build at a pinned tag
   (WAMR-2.4.6), not vendored.
@@ -181,9 +182,13 @@ statuses without an app, and on `voica-all.com` the demo modes and the
 app-path form too:
 
 ```sh
-./voica-linux-x64 --version   # e.g. voica 0.0.3
+./voica-linux-x64 --version   # e.g. voica 0.0.4
 ./voica-all.com --version
 ```
+
+`voica-all.com` prints the version from a string packed into the file
+itself. That answer needs no extraction, so it works with a read-only
+`HOME` or a full disk.
 
 APE stands for Actually Portable Executable: a Cosmopolitan format that
 packs native code for several operating systems into one file. The APE
@@ -193,11 +198,16 @@ change. A macOS binary downloaded in a browser carries the quarantine
 flag; if Gatekeeper refuses it, `xattr -d com.apple.quarantine <file>`
 clears that.
 
-## Measured sizes (Linux x64, first build)
+On Windows, `voica-all.com` hands back the host's exit status through
+Cosmopolitan's encoding — a usage error arrives as 33280 in PowerShell,
+not 2 — and Git Bash shows 0 for it, so read stderr for the reason
+instead of checking `$?`.
 
-- Host: **565,896 bytes** stripped (~640 KB unstripped)
-- Demo app (`recorder.wasm`): **480 bytes**
-- Streaming demo (`streamer.wasm`): **5,621 bytes**
+## Measured sizes (Linux x64, v0.0.4)
+
+- Host: **561,928 bytes** stripped (~640 KB unstripped)
+- Demo app (`recorder.wasm`): **616 bytes**
+- Streaming demo (`streamer.wasm`): **5,427 bytes**
 - The same `recorder.wasm` runs on every host build — that's the point.
 
 ## Honest notes

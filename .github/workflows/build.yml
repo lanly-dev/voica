@@ -32,7 +32,7 @@ jobs:
       matrix:
         # `artifact` is both the uploaded artifact name and the file it holds,
         # so a merge-multiple download keeps that name for release-files/ and
-        # ape/payloads/ (see ape/gen_payloads.py). Rename it in both places.
+        # ape/payloads/ (see the APE build step below). Rename it in both places.
         include:
           # Linux host on 22.04 on purpose: a host built on the newest
           # Ubuntu demands the newest glibc and won't run on older
@@ -186,6 +186,22 @@ jobs:
           path: ape/payloads
           merge-multiple: true
 
+      # The launcher answers --version itself, from one string baked into
+      # payload_version.h. Take it from the Linux host the APE carries — the same
+      # answer that host gives — rather than deriving it a second way that
+      # could drift (a release pins a tag; a push has only git describe,
+      # and this checkout is shallow).
+      - name: Read the version the packed host reports
+        working-directory: ape
+        run: |
+          chmod +x payloads/voica-linux-x64
+          got=$(./payloads/voica-linux-x64 --version)
+          echo "packed host --version: $got"
+          case "$got" in
+            "voica "*) echo "VOICA_VERSION=${got#voica }" >> "$GITHUB_ENV" ;;
+            *) echo "unexpected --version output: '$got'" >&2; exit 1 ;;
+          esac
+
       - name: Cache Cosmopolitan toolchain
         uses: actions/cache@v4
         with:
@@ -199,14 +215,38 @@ jobs:
           fi
           unzip -q -o ape/cosmocc.zip -d ape/cosmocc
 
+      # The APE gets its payloads by appending a ZIP. Stock zip writes
+      # offsets relative to the archive, and /zip then crashes reading
+      # them; Cosmopolitan's own zip writes an archive it can use.
+      - name: Fetch the Cosmopolitan zip tool
+        run: |
+          curl -fsSL -o ape/cosmo-zip https://cosmo.zip/pub/cosmos/bin/zip
+          chmod +x ape/cosmo-zip
+
       - name: Build the one binary
         working-directory: ape
         run: |
           ls -lh payloads
-          python3 gen_payloads.py
+          # The launcher carries the version string only; the hosts and
+          # demos go into the APE's ZIP area, which it reads at /zip/<name>.
+          python3 gen_version.py
           ./cosmocc/bin/cosmocc -O2 -o voica-all.com launcher.c
+          # An APE is also a ZIP: append the payloads after the compiled
+          # launcher instead of embedding them as byte arrays.
+          ./cosmo-zip -9 -j voica-all.com \
+            payloads/voica-linux-x64 payloads/voica-win32-x64.exe \
+            payloads/voica-darwin-universal payloads/recorder.wasm \
+            payloads/streamer.wasm
           ls -lh voica-all.com
           head -c 8 voica-all.com | od -c | head -1
+          # The appended archive must list the five files, return them
+          # byte-for-byte, and leave the executable runnable (--version
+          # needs no extraction, so this touches no audio).
+          unzip -l voica-all.com
+          for f in voica-linux-x64 voica-win32-x64.exe voica-darwin-universal recorder.wasm streamer.wasm; do
+            unzip -p voica-all.com "$f" | cmp - "payloads/$f"
+          done
+          ./voica-all.com --version
 
       - uses: actions/upload-artifact@v4
         with:

@@ -16,7 +16,8 @@ name: APE test
 # loud failure rather than a silent WAV (a real device takes the success
 # path; a no-device failure leaves no file).
 # The CLI surface is checked on every leg: --help and --version answer
-# without an app, --device lists the machine's devices (or reports none)
+# without an app, and --version works without a writable cache dir,
+# --device lists the machine's devices (or reports none)
 # and refuses a value, and on Linux a SIGINT'd take still leaves a WAV
 # whose header was patched.
 # The APE comes from build.yml, the same build definition the Release
@@ -81,9 +82,9 @@ jobs:
         with:
           name: voica-all.com
 
-      # The streaming leg needs a host to run the demo: the APE carries
-      # only recorder.wasm, so take the same Linux host build.yml packs
-      # into it, plus the streaming app.
+      # The host-level streaming leg runs the Linux host build.yml packs
+      # into the APE, so a host bug is attributed to the host, not the
+      # launcher; the APE's own stream is checked in its step below.
       - name: Get the Linux host (Linux)
         if: runner.os == 'Linux'
         uses: actions/download-artifact@v4
@@ -183,6 +184,27 @@ jobs:
           test "$rc" -eq 0
           grep -Eq "^voica [0-9]+\.[0-9]+\.[0-9]+" cli-version.txt
 
+          # --version must answer without the cache dir: the version is
+          # baked into the APE, not read from an extracted host. A file
+          # where the cache directory belongs blocks extraction on every
+          # OS and for every user, root included.
+          rm -rf readonly-home
+          mkdir readonly-home
+          : > readonly-home/.voica-all
+          rc=0
+          HOME="$PWD/readonly-home" ./voica-all.com --version >cli-version-ro.txt 2>&1 || rc=$?
+          echo "read-only HOME --version exited $rc"
+          cat cli-version-ro.txt
+          test "$rc" -eq 0
+          grep -Eq "^voica [0-9]+\.[0-9]+\.[0-9]+" cli-version-ro.txt
+          # The same HOME must still stop a run that needs the host, or
+          # the check above proves nothing about extraction.
+          rc=0
+          HOME="$PWD/readonly-home" ./voica-all.com --device >cli-device-ro.txt 2>&1 || rc=$?
+          echo "read-only HOME --device exited $rc"
+          test "$rc" -ne 0
+          grep -q "cannot extract host" cli-device-ro.txt
+
           rc=0
           ./voica-all.com --device >cli-device.txt 2>&1 || rc=$?
           echo "--device exited $rc"
@@ -228,6 +250,26 @@ jobs:
           if ($code -ne 0) { Write-Error "--version did not exit 0"; exit 1 }
           if ($version -notmatch "voica \d+\.\d+\.\d+") { Write-Error "--version printed no version"; exit 1 }
 
+          # --version must not need the cache dir: the version is baked
+          # into the APE, not read from an extracted host. A file where
+          # that directory belongs blocks extraction on Windows too.
+          $ro = Join-Path (Get-Location) "readonly-home"
+          Remove-Item -Recurse -Force $ro -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $ro | Out-Null
+          Set-Content -Path (Join-Path $ro ".voica-all") -Value "not a directory"
+          $savedHome = $env:HOME
+          $env:HOME = $ro
+          $roVersion = (& .\voica-all.exe --version 2>&1) -join "`n"
+          $roCode = $LASTEXITCODE
+          # The same HOME must still stop a run that needs the host.
+          (& .\voica-all.exe --device 2>&1) | Out-Null
+          $roDevice = $LASTEXITCODE
+          $env:HOME = $savedHome
+          Write-Host "read-only HOME: --version exited $roCode, --device exited $roDevice"
+          if ($roCode -ne 0) { Write-Error "--version needed the cache directory"; exit 1 }
+          if ($roVersion -notmatch "voica \d+\.\d+\.\d+") { Write-Error "--version printed no version with a read-only HOME"; exit 1 }
+          if ($roDevice -eq 0) { Write-Error "the unusable cache did not block extraction; the test proves nothing"; exit 1 }
+
           $devices = (& .\voica-all.exe --device 2>&1) -join "`n"
           $code = $LASTEXITCODE
           Write-Host "--device exited $code"
@@ -259,13 +301,21 @@ jobs:
           tone_pid=$!
           trap 'kill "$tone_pid" 2>/dev/null || true' EXIT
           sleep 1
-          ./voica-all.com
+          ./voica-all.com >default.log 2>&1
+          cat default.log
+          # The bridge names the take it resolved before opening the device:
+          # a regression that drops the line would otherwise pass silently.
+          grep -q "voica: recording 3 seconds to voica-out.wav" default.log
           ${{ matrix.python }} ape/verify_wav.py voica-out.wav
           ${{ matrix.python }} ape/verify_tone.py voica-out.wav 440
-          ./voica-all.com 1 --out take1.wav
+          ./voica-all.com 1 --out take1.wav >take1.log 2>&1
+          cat take1.log
+          grep -q "voica: recording 1 second to take1.wav" take1.log
           ${{ matrix.python }} ape/verify_wav.py take1.wav 0.9 1.1
           ${{ matrix.python }} ape/verify_tone.py take1.wav 440
-          ./voica-all.com --seconds 5 --out take5.wav
+          ./voica-all.com --seconds 5 --out take5.wav >take5.log 2>&1
+          cat take5.log
+          grep -q "voica: recording 5 seconds to take5.wav" take5.log
           ${{ matrix.python }} ape/verify_wav.py take5.wav 4.9 5.1
           ${{ matrix.python }} ape/verify_tone.py take5.wav 440
 
@@ -288,6 +338,7 @@ jobs:
           cat stream.log
           cat stream.err
           echo "streamer exited $rc"
+          grep -q "voica: streaming 2 seconds" stream.log
           ${{ matrix.python }} ape/verify_stream.py stream.log 2
           test "$rc" -eq 0
 
@@ -307,6 +358,7 @@ jobs:
           cat stream-ape.log
           cat stream-ape.err
           echo "voica-all.com stream exited $rc"
+          grep -q "voica: streaming 2 seconds" stream-ape.log
           ${{ matrix.python }} ape/verify_stream.py stream-ape.log 2
           test "$rc" -eq 0
 
