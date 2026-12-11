@@ -164,10 +164,10 @@ voica-win32-x64.exe recorder.wasm 5        # Windows
 demo apps, and its arguments are recording options unless the first one
 is a `.wasm` path. The first word picks what runs — `stream` selects the
 streaming demo, `record` is accepted but optional, so `voica-all.com 5`
-records as it always has, and a `.wasm` path runs your own app. Each host
-run extracts the host — and the chosen demo, when there is one — to
-`~/.voica-all`, overwriting whatever was there, so a newer download is
-never stale:
+records as it always has, and a `.wasm` path runs your own app. A host
+run — recording, streaming, `--device`, or your own app — extracts the
+host, and the chosen demo when there is one, to `~/.voica-all`, overwriting
+whatever was there, so a newer download is never stale:
 
 ```sh
 chmod +x voica-all.com                    # once, on macOS and Linux
@@ -186,9 +186,9 @@ app-path form too:
 ./voica-all.com --version
 ```
 
-`voica-all.com` prints the version from a string packed into the file
-itself. That answer needs no extraction, so it works with a read-only
-`HOME` or a full disk.
+`voica-all.com` answers `--help` and `--version` itself; the version is a
+string packed into the file. Neither needs an extraction, so both work
+with a read-only `HOME` or a full disk.
 
 APE stands for Actually Portable Executable: a Cosmopolitan format that
 packs native code for several operating systems into one file. The APE
