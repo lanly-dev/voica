@@ -2,9 +2,9 @@
  *
  * This one file is the executable on every OS. Inside it are the three
  * per-OS Voica hosts plus both demo apps, in a ZIP the build appends to
- * the executable (Cosmopolitan's zip) from the release artifacts. At run time
- * it detects the OS, copies the matching host and the chosen demo out of
- * /zip to a cache dir, and runs the host on that demo.
+ * the executable (Cosmopolitan's zip) from the release artifacts. At
+ * run time it detects the OS, copies the matching host and the chosen
+ * demo out of /zip to a cache dir, and runs the host on that demo.
  * Nothing needs to be installed beforehand.
  *
  * The first word picks the demo: `stream` runs streamer.wasm, `record`
@@ -32,9 +32,12 @@ extern char **environ;
 
 /* Cosmopolitan exposes the appended ZIP as /zip/<name> and inflates each
  * entry on read; copy it to a real file, because the host is spawned as a
- * program and the app must be a path the host can open. */
-static int extract_file(const char *zip_path, const char *dest_path,
+ * program and the app must be a path the host can open. A failed copy
+ * leaves no partial file behind. */
+static int extract_file(const char *entry, const char *dest_path,
                         int executable) {
+  char zip_path[64];
+  snprintf(zip_path, sizeof zip_path, "/zip/%s", entry);
   FILE *in = fopen(zip_path, "rb");
   if (!in) return -1;
   FILE *out = fopen(dest_path, "wb");
@@ -48,8 +51,12 @@ static int extract_file(const char *zip_path, const char *dest_path,
   if (ferror(in)) ok = 0;
   fclose(in);
   if (fclose(out) != 0) ok = 0;
-  if (ok && executable) chmod(dest_path, 0755);
-  return ok ? 0 : -1;
+  if (!ok) {
+    remove(dest_path);
+    return -1;
+  }
+  if (executable) chmod(dest_path, 0755);
+  return 0;
 }
 
 /* The caller handed us an app: `voica-all app.wasm [options]`. Matched
@@ -98,14 +105,12 @@ static int run_host(const char *host_path, const char *wasm_path,
 int main(int argc, char **argv) {
   /* Answered anywhere, before OS detection and before a byte is written:
    * asking what this file is must work without a writable cache dir (a
-   * read-only HOME, for one). --help wins when both are given. */
+   * read-only HOME, for one). */
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
       print_usage();
       return 0;
     }
-  }
-  for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-V") == 0) {
       print_version();
       return 0;
@@ -156,24 +161,26 @@ int main(int argc, char **argv) {
   if (!base || !*base) base = getenv("USERPROFILE");
   if (!base || !*base) base = getenv("TEMP");
   if (!base || !*base) base = ".";
-  char dir[1024], host_path[1100], wasm_path[1100], zip_path[1100];
+  char dir[1024], host_path[1100], wasm_path[1100];
   snprintf(dir, sizeof dir, "%s/.voica-all", base);
-  mkdir(dir, 0755);
+  if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
+    fprintf(stderr, "voica-all: cannot create %s: %s\n",
+            dir, strerror(errno));
+    return 1;
+  }
   snprintf(host_path, sizeof host_path, "%s/%s", dir, host_name);
   snprintf(wasm_path, sizeof wasm_path, "%s/%s", dir, app_name);
 
   /* --- extract (overwrite: payloads are versioned by the binary) --- */
-  snprintf(zip_path, sizeof zip_path, "/zip/%s", host_name);
-  if (extract_file(zip_path, host_path, 1) != 0) {
-    fprintf(stderr, "voica-all: cannot extract host to %s\n", host_path);
+  if (extract_file(host_name, host_path, 1) != 0) {
+    fprintf(stderr, "voica-all: cannot extract host from /zip/%s to %s\n",
+            host_name, host_path);
     return 1;
   }
-  if (external_app == NULL) {
-    snprintf(zip_path, sizeof zip_path, "/zip/%s", app_name);
-    if (extract_file(zip_path, wasm_path, 0) != 0) {
-      fprintf(stderr, "voica-all: cannot extract app to %s\n", wasm_path);
-      return 1;
-    }
+  if (external_app == NULL && extract_file(app_name, wasm_path, 0) != 0) {
+    fprintf(stderr, "voica-all: cannot extract app from /zip/%s to %s\n",
+            app_name, wasm_path);
+    return 1;
   }
 
   /* --- run the host on the app, from the caller's cwd so a recorded

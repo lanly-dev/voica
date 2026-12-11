@@ -25,7 +25,7 @@ per-OS hosts (WAMR interpreter + a miniaudio `record`/stream bridge).
   header the launcher prints, and the build appends the binaries in
   `ape/payloads/` to the compiled APE as a ZIP, using Cosmopolitan's own
   `zip` (stock zip writes offsets `/zip` cannot read); the launcher copies
-  a payload out of `/zip/<name>` on first use; `verify_wav.py` checks a
+  a payload out of `/zip/<name>` on each host run; `verify_wav.py` checks a
   recording's format/duration, `verify_stream.py` a streaming run's chunk
   log.
   Generated payloads, `cosmocc`, and `voica-all.com` are gitignored.

@@ -164,7 +164,7 @@ voica-win32-x64.exe recorder.wasm 5        # Windows
 demo apps, and its arguments are recording options unless the first one
 is a `.wasm` path. The first word picks what runs — `stream` selects the
 streaming demo, `record` is accepted but optional, so `voica-all.com 5`
-records as it always has, and a `.wasm` path runs your own app. The first
+records as it always has, and a `.wasm` path runs your own app. Each host
 run extracts the host — and the chosen demo, when there is one — to
 `~/.voica-all`, overwriting whatever was there, so a newer download is
 never stale:
